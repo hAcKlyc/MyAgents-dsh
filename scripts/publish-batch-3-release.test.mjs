@@ -8,7 +8,8 @@ import { resolve } from "node:path";
 import test from "node:test";
 
 import { assetName } from "./package-batch-3-release.mjs";
-import { renderReleaseNotesWithDshProvenance, serializeReleaseManifest, validateReleaseSet } from "./publish-batch-3-release.mjs";
+import { renderReleaseNotesWithDshProvenance, serializeReleaseManifest, validateReleaseSet,
+  verifyUploadedRelease } from "./publish-batch-3-release.mjs";
 import { configuredReleaseTag } from "./release-version.mjs";
 
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -16,6 +17,24 @@ const targets = ["darwin-arm64", "darwin-x64", "linux-x64", "win32-x64"];
 const sourceCommit = "a".repeat(40);
 const releaseTag = configuredReleaseTag();
 const otherTag = releaseTag.replace(/\d+$/, (patch) => String(Number(patch) + 1));
+
+test("uploaded Release assets must match the verified local list and SHA-256 digests", () => {
+  const expected = ["target.tar.gz", "manifest.json"].map((name) => ({
+    name, size: name.length, digest: `sha256:${digest(name)}`,
+  }));
+  const assets = expected.map((asset) => ({ ...asset, state: "uploaded" }));
+  const draft = { tag_name: releaseTag, draft: true, assets: assets.toReversed() };
+  verifyUploadedRelease(draft, releaseTag, expected);
+
+  assert.throws(() => verifyUploadedRelease(draft, otherTag, expected), /draft Release/u);
+  assert.throws(() => verifyUploadedRelease({ ...draft, draft: false }, releaseTag, expected), /draft Release/u);
+  assert.throws(() => verifyUploadedRelease({ ...draft, assets: assets.slice(1) }, releaseTag, expected), /asset set/u);
+  for (const change of [{ name: assets[1].name }, { digest: null }, { digest: assets[1].digest },
+    { size: 0 }, { state: "starter" }]) {
+    assert.throws(() => verifyUploadedRelease({ ...draft, assets: [{ ...assets[0], ...change }, assets[1]] },
+      releaseTag, expected), /differs from the verified upload/u);
+  }
+});
 
 test("release notes use the patched artifact version from the Runtime manifest", () => {
   const rendered = renderReleaseNotesWithDshProvenance("# MyAgents-dsh 0.1.9\n", sourceCommit, {

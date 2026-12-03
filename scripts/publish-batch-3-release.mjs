@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, resolve } from "node:path";
+import { basename, isAbsolute, resolve } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -88,6 +88,23 @@ export function serializeReleaseManifest(manifest) {
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
+export function verifyUploadedRelease(release, tag, expectedAssets) {
+  if (release?.tag_name !== tag || release.draft !== true) {
+    throw new Error(`Expected the GitHub draft Release for ${tag}`);
+  }
+  if (!Array.isArray(release.assets) || release.assets.length !== expectedAssets.length) {
+    throw new Error("Remote Release asset set is incomplete or contains unexpected files");
+  }
+  const pending = new Map(expectedAssets.map((asset) => [asset.name, asset]));
+  for (const asset of release.assets) {
+    const expected = pending.get(asset?.name);
+    if (!expected || asset.state !== "uploaded" || asset.size !== expected.size || asset.digest !== expected.digest) {
+      throw new Error(`Remote Release asset differs from the verified upload: ${asset?.name}`);
+    }
+    pending.delete(asset.name);
+  }
+}
+
 export function renderReleaseNotesWithDshProvenance(notes, sourceCommit, baseline, dsh) {
   const upstream = baseline.sourceBaseline;
   return `${notes.trimEnd()}\n\n## Upstream DeepSeek Harness\n\n`
@@ -139,30 +156,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         const publishedNotesPath = resolve(staging, "release-notes.md");
         writeFileSync(publishedNotesPath,
           renderReleaseNotesWithDshProvenance(notes, sourceCommit, baseline, runtime.dsh));
-        execFileSync("gh", ["release", "create", tag, ...result.assets, manifestPath,
+        const uploadPaths = [...result.assets, manifestPath];
+        const expectedAssets = uploadPaths.map((path) => {
+          const bytes = readFileSync(path);
+          return { name: basename(path), size: bytes.length, digest: `sha256:${sha256(bytes)}` };
+        });
+        execFileSync("gh", ["release", "create", tag, ...uploadPaths,
           "--repo", "hAcKlyc/MyAgents-dsh", "--verify-tag", "--draft",
           "--title", `MyAgents-dsh ${tag}`, "--notes-file", publishedNotesPath],
         { cwd: repositoryRoot, stdio: "inherit" });
-        const downloaded = resolve(staging, "downloaded");
-        execFileSync("gh", ["release", "download", tag, "--repo", "hAcKlyc/MyAgents-dsh",
-          "--dir", downloaded], { cwd: repositoryRoot, stdio: "inherit" });
-        const expectedNames = [...result.assets.map((path) => path.split(/[\\/]/).at(-1)), "manifest.json"].sort();
-        if (JSON.stringify(readdirSync(downloaded).sort()) !== JSON.stringify(expectedNames)) {
-          throw new Error("Remote Release asset set is incomplete or contains unexpected files");
-        }
-        for (const path of result.assets) {
-          const name = path.split(/[\\/]/).at(-1);
-          if (sha256(readFileSync(path)) !== sha256(readFileSync(resolve(downloaded, name)))) {
-            throw new Error(`Remote Release asset differs from local bytes: ${name}`);
-          }
-        }
-        const remote = validateReleaseSet({ tag, directory: downloaded, sourceCommit });
-        if (serializeReleaseManifest(remote.manifest) !== readFileSync(resolve(downloaded, "manifest.json"), "utf8")) {
-          throw new Error("Remote Release manifest differs from the verified four-target asset set");
-        }
-        if (sha256(readFileSync(resolve(downloaded, "manifest.json"))) !== sha256(readFileSync(manifestPath))) {
-          throw new Error("Remote Release manifest differs from local bytes");
-        }
+        // Listing releases includes drafts. Their tag lookup endpoint only serves published releases.
+        const releaseJson = execFileSync("gh", ["api", "repos/hAcKlyc/MyAgents-dsh/releases?per_page=100", "--paginate",
+          "--jq", `.[] | select(.tag_name == ${JSON.stringify(tag)})`],
+        { cwd: repositoryRoot, encoding: "utf8" }).trim();
+        verifyUploadedRelease(JSON.parse(releaseJson || "null"), tag, expectedAssets);
         execFileSync("gh", ["release", "edit", tag, "--repo", "hAcKlyc/MyAgents-dsh",
           "--draft=false"], { cwd: repositoryRoot, stdio: "inherit" });
       } finally {
