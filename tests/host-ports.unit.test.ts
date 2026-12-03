@@ -5,9 +5,10 @@ import {
   type HostPortRequestAuthorityInput,
   type HostPortServiceController,
 } from "@myagents-dsh/host-ports";
-import { ProtocolError, type RequestContext } from "@myagents-dsh/protocol";
+import { ProtocolError, REFERENCE_PROTOCOL_LIMITS, type RequestContext } from "@myagents-dsh/protocol";
 import { GeneratedHostClient } from "@myagents-dsh/protocol/generated/host-client";
 import { createInMemoryPeerPair, StandardTestHost } from "@myagents-dsh/test-host";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { afterEach, describe, expect, it } from "vitest";
 
 const digest = "a".repeat(64);
@@ -73,8 +74,10 @@ afterEach(async () => {
 
 const createHarness = async (
   overrides: ConstructorParameters<typeof StandardTestHost>[1] = {},
+  maxConcurrentReverseRequests = REFERENCE_PROTOCOL_LIMITS.maxConcurrentReverseRequests,
 ): Promise<Harness> => {
-  const pair = createInMemoryPeerPair();
+  const limits = { ...REFERENCE_PROTOCOL_LIMITS, maxConcurrentReverseRequests };
+  const pair = createInMemoryPeerPair({ hostLimits: limits, runtimeLimits: limits });
   const root = new Context();
   let controller: HostPortServiceController | undefined;
   await root.plugin(HostPortService, {
@@ -385,6 +388,67 @@ describe("HostPortService", () => {
     await expect(closingRequest).rejects.toMatchObject({ code: "host_port_stopping" });
     await expect(close).resolves.toBeUndefined();
     expect(closeHarness.service.snapshot()).toMatchObject({ state: "closed", activeRequests: 0 });
+  });
+
+  it.each([false, true])("admits a credential after a cancelled image's wire slot settles (committed=%s)", async (committed) => {
+    const entered = deferred<undefined>();
+    const finishAcquire = deferred<undefined>();
+    const hostCancelled = deferred<undefined>();
+    const modelScope = new AsyncLocalStorage<boolean>();
+    const calls: string[] = [];
+    const harness = await createHarness({
+      "host/attachment/acquire": async ({ attachmentId }, context) => {
+        calls.push(attachmentId);
+        if (committed) context.commit();
+        context.signal.addEventListener("abort", () => hostCancelled.resolve(undefined), { once: true });
+        entered.resolve(undefined);
+        await finishAcquire.promise;
+        return { leaseId: "lease", readOnlyPath: "/fixture/staging/image",
+          mimeType: "image/png", sizeBytes: 5, sha256: digest };
+      },
+      "host/credential/resolve": () => {
+        calls.push("credential");
+        return { kind: "material", authoritativeCredentialRevision: "credential-v1",
+          material: { authorization: "fixture-credential" } };
+      },
+      "host/attachment/release": ({ leaseId }) => { calls.push(`released:${leaseId}`); return { ok: true }; },
+    }, 1);
+    const acquire = (attachmentId: string, signal: AbortSignal) => harness.service.acquireAttachment(
+      harness.controller.createRequestAuthority(attachmentScope(signal)),
+      { attachmentId, expectedMimeType: "image/png", expectedSizeBytes: 5, expectedSha256: digest },
+    );
+    const first = new AbortController();
+    const queued = new AbortController();
+    const firstRead = acquire("first-image", first.signal);
+    try {
+      await entered.promise;
+      const discardedRead = acquire("discarded-image", queued.signal);
+      queued.abort();
+      await expect(discardedRead).rejects.toMatchObject({ code: "host_request_cancelled" });
+      first.abort();
+      await expect(firstRead).rejects.toMatchObject({ code: "host_request_cancelled" });
+      expect(harness.pair.runtime.pendingRequestCount).toBe(1);
+      const credential = (index: number) => modelScope.run(true, () => harness.service.resolveCredential(
+        fullAuthority(harness, undefined, () => {
+          if (modelScope.getStore() !== true) throw new Error("Credential request lost its model scope");
+        }), {
+          credentialRef: "provider-credential", subject: "provider", providerRouteId: "route-1",
+          profileRevision: "profile-v1", purpose: "model_request", modelRequestId: `model-request-${index}`,
+        },
+      ));
+      // Fill all eight waiting positions in the committed case to verify
+      // a late lease release can rejoin the queue even under that pressure.
+      const credentials = Array.from({ length: committed ? 8 : 1 }, (_, index) => credential(index));
+      expect(calls).toEqual(["first-image"]);
+      if (!committed) await hostCancelled.promise;
+      finishAcquire.resolve(undefined);
+      expect((await Promise.all(credentials)).map(({ kind }) => kind)).toEqual(credentials.map(() => "material"));
+      await harness.controller.close();
+      expect(calls).toEqual(["first-image", ...credentials.map(() => "credential"), ...(committed ? ["released:lease"] : [])]);
+      expect(harness.pair.runtime.pendingRequestCount).toBe(0);
+    } finally {
+      finishAcquire.resolve(undefined);
+    }
   });
 
   it("releases a committed attachment lease before rejecting a stale or stopping acquire", async () => {

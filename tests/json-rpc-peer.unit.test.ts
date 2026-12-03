@@ -68,6 +68,47 @@ afterEach(() => {
 });
 
 describe("strict bidirectional JSON-RPC peer", () => {
+  it("admits a successor when a delivered response still awaits its local write callback", async () => {
+    const limits = { ...REFERENCE_PROTOCOL_LIMITS, maxConcurrentReverseRequests: 1 };
+    const hostInput = new PassThrough();
+    const runtimeInput = new PassThrough();
+    let finishFirstWrite: (() => void) | undefined;
+    const hostOutput = new Writable({
+      write(bytes: Uint8Array, _encoding, callback) {
+        runtimeInput.write(bytes);
+        if (finishFirstWrite === undefined) finishFirstWrite = callback;
+        else callback();
+      },
+    });
+    const host = new JsonRpcPeer({ input: hostInput, output: hostOutput, role: "host", limits });
+    const runtime = new JsonRpcPeer({ input: runtimeInput, output: hostInput, role: "runtime", limits });
+    let hits = 0;
+    host.registerRequestHandler("host/credential/resolve", () => {
+      hits += 1;
+      return { kind: "availability", available: true, authoritativeCredentialRevision: "credential-v1" };
+    });
+    const request = (requestId: string) => runtime.request("host/credential/resolve", {
+      authority: { requestId, productSessionId: "product-session-1", runtimeGeneration: "generation-1", deadlineMs: 30_000 },
+      credentialRef: "provider-credential", subject: "provider", providerRouteId: "route-1",
+      profileRevision: "profile-v1", purpose: "availability",
+    }, { waitForCapacity: true });
+    try {
+      const first = request("first");
+      const second = request("second");
+      void second.catch(() => undefined);
+      await first;
+      await waitUntil(() => hits === 2);
+      finishFirstWrite?.();
+      await expect(second).resolves.toMatchObject({ kind: "availability", available: true });
+    } finally {
+      host.close();
+      runtime.close();
+      hostInput.destroy();
+      runtimeInput.destroy();
+      hostOutput.destroy();
+    }
+  });
+
   it("carries Host requests, reverse Host ports, and Runtime notifications", async () => {
     const pair = createInMemoryPeerPair();
     pairs.push(pair);

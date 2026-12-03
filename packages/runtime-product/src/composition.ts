@@ -14,6 +14,7 @@ import { AgentRegistry, type Agent } from "@deepseek-ai/dsh-agent";
 import { AgentLoop } from "@deepseek-ai/dsh-agent-loop";
 import * as AgentInstructions from "@deepseek-ai/dsh-agent-instructions";
 import { BasicCompactionEngine } from "@deepseek-ai/dsh-compaction-basic";
+import * as ImageOffload from "@deepseek-ai/dsh-compaction-image-offload";
 import { ToolResultPruner } from "@deepseek-ai/dsh-compaction-tool-result-pruner";
 import { CommandId, CommandRuntime } from "@deepseek-ai/dsh-commands";
 import { LlmAdapter, LlmRuntime, type ContentBlock } from "@deepseek-ai/dsh-llm";
@@ -220,6 +221,7 @@ export const DSH_ROOT_SERVICE_ORDER = Object.freeze([
   "token-meter",
   "tool-result-pruner",
   "compaction-engine",
+  "image-offload",
   "agent-loop",
   "host-port-service",
   "product-session",
@@ -2312,6 +2314,7 @@ export const composeDshRootServices = async (
       headroomTokens: 1024,
       maxTokens: 4096,
     });
+    await root.plugin(ImageOffload);
     await root.plugin(AgentLoop, {
       ...agentLoop,
       agents: [],

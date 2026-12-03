@@ -85,9 +85,15 @@ await root.plugin(BasicCompactionEngine, {
   headroomTokens: 1024,
   maxTokens: 4096,
 });
+await root.plugin(ImageOffload);
 ```
 
 `TokenMeter` must exist before the pruner because the pruner records the shadowed token price. Both must exist before `BasicCompactionEngine`, which consumes them during pressure and overflow handling.
+
+The official image-offload plugin handles `IMAGE_OFFLOAD_REQUIRED` with its validated positive
+occurrence count. It appends a durable `image/offload` decision for the oldest retained images
+and retries the model or summary request with text placeholders for those occurrences. The
+original message and attachment references remain available in history.
 
 MyAgents-dsh also adds a short `compaction:continuity` system-prompt section. It tells the Agent that old oversized tool results may retain only their beginning and end, and asks it to record exact conclusions, paths, identifiers, short errors, decisions, and pending work promptly. This is operating guidance, not a memory store or a second summary prompt.
 

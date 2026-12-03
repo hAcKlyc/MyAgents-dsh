@@ -17,7 +17,7 @@
     "registry": "https://registry.npmjs.org",
     "dshRelease": "0.2.2-rc.5",
     "sourceAssociation": "unproven",
-    "directPackageCount": 83,
+    "directPackageCount": 84,
     "productionPackageCount": 318
   },
   "publicCompileFixture": "packages/product-profile/src/dsh-public-surface.compile.ts",
@@ -745,6 +745,19 @@
       "types": [
         "BasicCompactionConfig"
       ]
+    },
+    {
+      "id": "compaction-image-offload",
+      "package": "@deepseek-ai/dsh-compaction-image-offload",
+      "importPath": "@deepseek-ai/dsh-compaction-image-offload",
+      "classification": "provider",
+      "batchUse": [
+        "B1-W4"
+      ],
+      "values": [
+        "apply"
+      ],
+      "types": []
     },
     {
       "id": "compaction-tool-result-pruner",
@@ -1801,7 +1814,7 @@
       "resolved": "https://registry.npmjs.org/@deepseek-ai/dsh-compaction-image-offload/-/dsh-compaction-image-offload-0.2.2-rc.5.tgz",
       "integrity": "sha512-EQ3aNZFx4+ANxjcemetlzD5XVLa+vQNOM+FK0MulBs6wsVXb/YGRLP+DPbS60djHi+xq0JbucfDos0t4zpy/nQ==",
       "license": "MIT",
-      "direct": false,
+      "direct": true,
       "optional": false
     },
     {

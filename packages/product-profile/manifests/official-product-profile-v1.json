@@ -66,6 +66,11 @@
         "version": "0.2.2-rc.5"
       },
       {
+        "name": "@deepseek-ai/dsh-compaction-image-offload",
+        "role": "dsh-library",
+        "version": "0.2.2-rc.5"
+      },
+      {
         "name": "@deepseek-ai/dsh-compaction-tool-result-pruner",
         "role": "dsh-library",
         "version": "0.2.2-rc.5"
@@ -438,7 +443,7 @@
     ]
   },
   "dsh": {
-    "baselineSha256": "999e45d7eda60b341fb17d76077b7cdcaa5fb162ee07b839864b1a05d7eefbc6",
+    "baselineSha256": "7fc6a97cfb15ba7b33b7d6a32c3d53dbd801c303a9b718180990517f80774a26",
     "release": "0.2.2-rc.5"
   },
   "formatVersion": 1,

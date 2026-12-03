@@ -16,6 +16,7 @@
       "@deepseek-ai/dsh-token-meter:TokenMeter",
       "@deepseek-ai/dsh-compaction-tool-result-pruner:ToolResultPruner",
       "@deepseek-ai/dsh-compaction-basic:BasicCompactionEngine",
+      "@deepseek-ai/dsh-compaction-image-offload:compaction-image-offload",
       "@deepseek-ai/dsh-agent-loop:AgentLoop",
       "@myagents-dsh/host-ports:HostPortService",
       "@myagents-dsh/host-ports:HostCredentialProvider",
@@ -59,7 +60,7 @@
     }
   },
   "dsh": {
-    "artifactManifestSha256": "ee910c3ae04612639d9de15d716c2d1118b93b5dd6470f76d1342c3bc05baac6",
+    "artifactManifestSha256": "6ed561332e35f58e27720dd0f5d0d2726958cf75f73ea9284bef5c7552130dfb",
     "artifactVersion": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",
     "runtimePackages": {
       "@deepseek-ai/cordis": "4.1.0",
@@ -72,6 +73,7 @@
       "@deepseek-ai/dsh-bash-sandbox": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",
       "@deepseek-ai/dsh-compaction": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",
       "@deepseek-ai/dsh-compaction-basic": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",
+      "@deepseek-ai/dsh-compaction-image-offload": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",
       "@deepseek-ai/dsh-compaction-tool-result-pruner": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",
       "@deepseek-ai/dsh-fs-local": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",
       "@deepseek-ai/dsh-fs-sandbox": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",

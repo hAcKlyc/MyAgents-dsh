@@ -1,14 +1,21 @@
 import { Context, type Plugin } from "@deepseek-ai/cordis";
+import type { Agent } from "@deepseek-ai/dsh-agent";
+import { AttachmentError, AttachmentId } from "@deepseek-ai/dsh-attachment";
+import { Session, SessionId, type SessionEvent } from "@deepseek-ai/dsh-session";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   createUserMessage,
   LlmAdapter,
+  LlmError,
   LlmRuntime,
+  IMAGE_OFFLOAD_REQUIRED_CODE,
   type GenerateOptions,
+  type LlmFailure,
   type StreamChunk,
 } from "@deepseek-ai/dsh-llm";
 import {
   AgentCollaborationPolicy,
+  composeDshRootServices,
   HOST_PI_AI_SETTINGS_NAMESPACE,
   HostModelAuthority,
   HostSettingsProvider,
@@ -19,7 +26,7 @@ import {
 import { HostCredentialProvider, HostPortService, type HostCredentialProviderController, type HostPortServiceController } from "@myagents-dsh/host-ports";
 import { createInMemoryPeerPair } from "@myagents-dsh/test-host";
 import type { ModelExecutionProfile } from "@myagents-dsh/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 const PI_AI_PLUGIN_SPECIFIER = "@deepseek-ai/dsh-llm-pi-ai";
 
@@ -46,6 +53,63 @@ const composeProviderSeamFixture = async (): Promise<Context & { settings: HostS
 };
 
 describe("official Host-profiled Provider composition", () => {
+  it.each(["thrown", "terminal chunk"])("recovers an image budget failure delivered as a %s", async (delivery) => {
+    const provider = "fixture-provider";
+    const composition = await composeDshRootServices({ providers: [provider], adapter: new class extends LlmAdapter {
+      override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+        await Promise.resolve(options.signal?.throwIfAborted());
+        const failure = { code: IMAGE_OFFLOAD_REQUIRED_CODE, offloadImages: 1, message: "fixture-secret" };
+        if (delivery === "thrown") throw LlmError.fromFailure(failure);
+        yield { type: "finish", reason: { kind: "error", failure } };
+      }
+    }() });
+    const root = composition.context;
+    const scope = Object.freeze({});
+    const signal = new AbortController().signal;
+    try {
+      installHostLlmRequestScope(root, {
+        request: () => ({ scope, runWithAttachments: <T>(action: () => T) => action() }),
+      } as never, {
+        runWithProviderRequestScope: (_scope: unknown, action: () => unknown) => action(),
+        closeProviderRequestScope: () => Promise.resolve(),
+      } as never);
+      const sessionId = SessionId("image-offload-fixture");
+      const session = Session.create(sessionId, undefined, undefined, undefined, root.sessions.messageProjections);
+      const attachment = { attachmentId: AttachmentId(`sha256:${"a".repeat(64)}`),
+        bytes: 100, mediaType: "image/png" as const, width: 8, height: 8 };
+      const message = createUserMessage({ content: [{ type: "image", attachment }], source: { kind: "user" } });
+      const original = session.append("user/message", message, { surfaceOp: "append" });
+      const append = vi.spyOn(session, "append");
+      let failure: LlmFailure | undefined;
+      try {
+        for await (const chunk of root.llm.stream({ messages: [message], model: "fixture-model", provider, signal })) {
+          if (chunk.type === "finish" && chunk.reason.kind === "error") failure = chunk.reason.failure;
+        }
+      } catch (error) {
+        if (!(error instanceof LlmError)) throw error;
+        failure = error.failure;
+      }
+      expect(failure).toEqual({ code: IMAGE_OFFLOAD_REQUIRED_CODE, offloadImages: 1,
+        message: "Conversation images exceed the model request budget." });
+      if (failure === undefined) throw new Error("Model request produced no image budget failure");
+      const recovery: unknown = await root.waterfall("agent/request-error", {
+        agent: { session } as Agent, turn: 1, step: 1, provider, failure, retryPolicy: undefined, signal,
+      }, () => Promise.resolve(undefined));
+      expect(recovery).toEqual({ kind: "retry" });
+      const decision = append.mock.results[0]?.value as SessionEvent | undefined;
+      expect(decision).toMatchObject({ type: "image/offload",
+        data: { targets: [{ seq: original.seq, imageIndexes: [0] }] } });
+      expect(session.deriveEventMessage(original)).toMatchObject({ content: [{ attachment, offloaded: true }] });
+      expect(original.data.content[0]).not.toHaveProperty("offloaded");
+      if (decision === undefined) throw new Error("Image offload produced no durable event");
+      const restored = Session.create(sessionId, [original, decision], session.header, undefined,
+        root.sessions.messageProjections);
+      expect(restored.deriveMessages()).toMatchObject([{ content: [{ attachment, offloaded: true }] }]);
+    } finally {
+      await composition.dispose();
+    }
+  });
+
   it("admits different transcript capabilities on models sharing the same connection and credential", async () => {
     const root = await composeProviderSeamFixture();
     const pair = createInMemoryPeerPair();
@@ -197,7 +261,10 @@ describe("official Host-profiled Provider composition", () => {
     }
   });
 
-  it("redacts in-stream Provider failures before DSH can persist them", async () => {
+  it.each([
+    { code: "AUTH", message: "Provider request failed" },
+    { code: "ATTACHMENT_READ_FAILED", message: "Could not prepare a conversation image." },
+  ])("projects $code without leaking in-stream failure details", async ({ code, message }) => {
     const root = new Context();
     const attachments = new AsyncLocalStorage<boolean>();
     try {
@@ -206,6 +273,9 @@ describe("official Host-profiled Provider composition", () => {
         override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
           await Promise.resolve(options.signal?.aborted);
           expect(attachments.getStore()).toBe(true);
+          if (code === "ATTACHMENT_READ_FAILED") {
+            throw new AttachmentError("local attachment fixture-secret", code);
+          }
           yield {
             type: "finish",
             reason: {
@@ -241,7 +311,7 @@ describe("official Host-profiled Provider composition", () => {
         type: "finish",
         reason: {
           kind: "error",
-          failure: { code: "AUTH", message: "Provider request failed" },
+          failure: { code, message },
         },
       }]);
       expect(JSON.stringify(chunks)).not.toContain("fixture-secret");

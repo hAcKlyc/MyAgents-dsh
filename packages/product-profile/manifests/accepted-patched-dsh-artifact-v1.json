@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
   "artifactVersion": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",
-  "manifestSha256": "ee910c3ae04612639d9de15d716c2d1118b93b5dd6470f76d1342c3bc05baac6",
-  "sha256SumsSha256": "7bd62bc86ea1a264f039a9dd1b1985e46463f59a4e13375337eda8d9cfc72377",
+  "manifestSha256": "6ed561332e35f58e27720dd0f5d0d2726958cf75f73ea9284bef5c7552130dfb",
+  "sha256SumsSha256": "21098e8879de5a3d0f4c19a464443809cd34123f029cc0cde0c2c8f35158d23a",
   "consumerLockSha256": "4be324ede90bf63afe3bfcec3d1b265d7276ad14103adf5de600ffc4dcebb24f",
   "packageCount": 111,
   "runtimePackages": {
@@ -16,6 +16,7 @@
     "@deepseek-ai/dsh-bash-sandbox": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",
     "@deepseek-ai/dsh-compaction": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",
     "@deepseek-ai/dsh-compaction-basic": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",
+    "@deepseek-ai/dsh-compaction-image-offload": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",
     "@deepseek-ai/dsh-compaction-tool-result-pruner": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",
     "@deepseek-ai/dsh-fs-local": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",
     "@deepseek-ai/dsh-fs-sandbox": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",

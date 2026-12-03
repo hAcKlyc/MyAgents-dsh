@@ -16,6 +16,7 @@ const expectedRuntimePackageNames = Object.freeze([
   "@deepseek-ai/dsh-bash-sandbox",
   "@deepseek-ai/dsh-compaction",
   "@deepseek-ai/dsh-compaction-basic",
+  "@deepseek-ai/dsh-compaction-image-offload",
   "@deepseek-ai/dsh-compaction-tool-result-pruner",
   "@deepseek-ai/dsh-fs-local",
   "@deepseek-ai/dsh-fs-sandbox",

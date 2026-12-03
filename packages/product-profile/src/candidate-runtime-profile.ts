@@ -88,6 +88,7 @@ export const BATCH1_INSTALLED_PLUGIN_ALLOWLIST = Object.freeze([
   "@deepseek-ai/dsh-token-meter:TokenMeter",
   "@deepseek-ai/dsh-compaction-tool-result-pruner:ToolResultPruner",
   "@deepseek-ai/dsh-compaction-basic:BasicCompactionEngine",
+  "@deepseek-ai/dsh-compaction-image-offload:compaction-image-offload",
   "@deepseek-ai/dsh-agent-loop:AgentLoop",
   "@myagents-dsh/host-ports:HostPortService",
   "@myagents-dsh/host-ports:HostCredentialProvider",

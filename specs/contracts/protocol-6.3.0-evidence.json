@@ -14,7 +14,7 @@
   "outputs": {
     "host-client.generated.ts": "f8040abe28022597ab17f082dfe4ef7fcf51ca4e26bd376cf41dd3b971067647",
     "protocol-fixtures.json": "aac6be64b8e5988f9d521561c69d849c9c5cafe3ddb13d17e7ccf2069d44692a",
-    "protocol-meta.json": "603432a1d166febd1e46329d2cf7f1b2b1a2a5921374bf01b6e95168030c081e",
+    "protocol-meta.json": "b5f901ffad19e95fa2d8e4f8ebdd9b0fcab3dd7e96870f2a28b126a41d1d5a8a",
     "protocol.schema.json": "ac802359832e43d8b745090dddb33859db532fcea420840b38f58d9fb0dfcfbe",
     "public-contract.generated.ts": "762558a0c2e2c3201243d707023b187467660a061cfe0083a85226f8af9cb755"
   },

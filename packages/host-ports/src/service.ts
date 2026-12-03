@@ -294,6 +294,9 @@ export class HostPortService extends Service {
   }
 
   get state(): HostPortState { return originalHostPortService(this).#stateValue; }
+  get maxConcurrentReverseRequests(): number {
+    return originalHostPortService(this).#peerValue?.maxConcurrentReverseRequests ?? 1;
+  }
 
   #bindTransport(peer: JsonRpcPeer, runtimeGeneration: string): void {
     if (this.#stateValue !== "unbound") {
@@ -619,7 +622,17 @@ export class HostPortService extends Service {
     )), owner.deadlineMs);
     const result = (async (): Promise<MethodResult<Name>> => {
       try {
-        const response = await peer.request(method, params, { signal: controller.signal });
+        const response = await peer.request(method, params, {
+          signal: controller.signal,
+          waitForCapacity: true,
+          beforeQueuedDispatch: () => this.#assertResponseCurrent(owner, controller),
+          ...(method === "host/attachment/acquire" ? {
+            onCancelledResult: (result: unknown) => {
+              const { leaseId } = result as MethodResult<"host/attachment/acquire">;
+              void this.#cleanupAttachmentLease(authority, leaseId).catch(() => undefined);
+            },
+          } : {}),
+        });
         try {
           this.#assertResponseCurrent(owner, controller);
         } catch (error) {
@@ -698,7 +711,7 @@ export class HostPortService extends Service {
       await peer.request("host/attachment/release", {
         authority: releaseAuthority,
         leaseId,
-      }, { signal: controller.signal });
+      }, { signal: controller.signal, waitForCapacity: true });
       this.#attachmentCleanupFailures.delete(leaseId);
     } catch {
       const failure = serviceError(

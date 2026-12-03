@@ -8,6 +8,7 @@ import {
   type HostPortServiceController,
 } from "@myagents-dsh/host-ports";
 import { resolveRuntimePlatformTarget, selectPlatformAdapter } from "@myagents-dsh/product-profile";
+import { REFERENCE_PROTOCOL_LIMITS } from "@myagents-dsh/protocol";
 import { GeneratedHostClient } from "@myagents-dsh/protocol/generated/host-client";
 import { createInMemoryPeerPair, StandardTestHost } from "@myagents-dsh/test-host";
 import { LocalWorkspaceFileSystem } from "@myagents-dsh/tools-fs";
@@ -59,8 +60,10 @@ afterEach(async () => {
 const createHarness = async (
   io: HostAttachmentIoAuthority,
   overrides: ConstructorParameters<typeof StandardTestHost>[1] = {},
+  maxConcurrentReverseRequests = REFERENCE_PROTOCOL_LIMITS.maxConcurrentReverseRequests,
 ): Promise<Harness> => {
-  const pair = createInMemoryPeerPair();
+  const limits = { ...REFERENCE_PROTOCOL_LIMITS, maxConcurrentReverseRequests };
+  const pair = createInMemoryPeerPair({ hostLimits: limits, runtimeLimits: limits });
   const root = new Context();
   let hostPorts: HostPortServiceController | undefined;
   let attachments: HostAttachmentStoreController | undefined;
@@ -114,6 +117,53 @@ const requestScope = (harness: Harness, assertCurrent: () => void = () => undefi
   }));
 
 describe("HostAttachmentStore", () => {
+  it.each([32, 1])("materializes 36 retained images across model scopes at reverse RPC capacity %i", async (capacity) => {
+    const stagingRoot = await mkdtemp(join(tmpdir(), "dsh-model-images-"));
+    try {
+      const images = await Promise.all(Array.from({ length: 36 }, async (_, index) => {
+        const bytes = await sharp({ create: { width: 8, height: 8, channels: 3,
+          background: { r: index * 7, g: 0, b: 0 } } }).webp({ lossless: true }).toBuffer();
+        const sha256 = createHash("sha256").update(bytes).digest("hex");
+        return { bytes, sha256, ref: { attachmentId: AttachmentId(`sha256:${sha256}`),
+          bytes: bytes.length, mediaType: "image/webp" as const, width: 8, height: 8 } };
+      }));
+      expect(new Set(images.map(({ sha256 }) => sha256)).size).toBe(36);
+      const paths = new Map(images.map(({ bytes, sha256 }) => [join(stagingRoot, sha256), bytes]));
+      const released = new Set<string>();
+      const harness = await createHarness({
+        readLease: (_root, path) => {
+          const bytes = paths.get(path);
+          if (bytes === undefined) throw new Error("fixture image missing");
+          return Promise.resolve(bytes);
+        },
+        stage: (_root, data) => stageImage(data),
+      }, {
+        "host/attachment/acquire": (params) => ({
+          leaseId: params.expectedSha256,
+          readOnlyPath: join(stagingRoot, params.expectedSha256),
+          mimeType: params.expectedMimeType,
+          sizeBytes: params.expectedSizeBytes,
+          sha256: params.expectedSha256,
+        }),
+        "host/attachment/release": ({ leaseId }) => { released.add(leaseId); return { ok: true }; },
+      }, capacity);
+      harness.attachments.bindLeaseLimit(128);
+      const scope = () => harness.attachments.createRequestScope({
+        assertCurrent: () => undefined, deadlineMs: 30_000, runtimeSessionId: "runtime-session-1",
+        signal: new AbortController().signal, stagingRoot,
+      });
+      const materialize = (batch: typeof images) => harness.attachments.runWithRequestScope(scope(), () =>
+        Promise.all(batch.map(({ ref }) => harness.root.attachments.readImageRequest(ref,
+          { width: 8, height: 8, maxBytes: 1024 }))));
+      const materialized = (await Promise.all([materialize(images.slice(0, 34)), materialize(images.slice(34))])).flat();
+      expect(materialized.map(({ attachment }) => attachment)).toEqual(images.map(({ ref }) => ref));
+      expect(released).toEqual(new Set(images.map(({ sha256 }) => sha256)));
+      expect(harness.pair.runtimeFatalErrors).toEqual([]);
+    } finally {
+      await rm(stagingRoot, { recursive: true, force: true });
+    }
+  });
+
   it("reports an empty image as invalid before publishing an attachment", async () => {
     const harness = await createHarness(Object.freeze({
       readLease: () => { throw new Error("empty image must not acquire a lease"); },
