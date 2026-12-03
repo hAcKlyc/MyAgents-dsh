@@ -47,7 +47,7 @@ Documentation governance starts at `specs/README.md`. That index owns document p
 
 ## Required release gates
 
-Each implementation Batch and internal workstream must define targeted gates. Before a Batch release commit, the established minimum repository-wide gate is:
+Each implementation Batch and internal workstream must define targeted gates. Before merging a release PR, the minimum repository-wide gate is:
 
 ```bash
 npm run typecheck
@@ -57,6 +57,7 @@ npm run build
 ```
 
 The root `package.json` and lockfile own the exact command definitions and toolchain constraints.
+The PR's `foundation-ci` run satisfies this gate for its checked revision. Run targeted local checks while iterating and use CI for the full release suite once.
 
 ## Batch 3 integration handoff generation
 
