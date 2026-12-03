@@ -109,7 +109,7 @@ The detailed current implementation is divided by authority and lifecycle domain
 | Assurance | [Compatibility/capability truth](./tech_docs/assurance/compatibility-and-capability-truth.md), [Security/trust boundaries](./tech_docs/assurance/security-and-trust-boundaries.md), [Verification/artifacts/handoff](./tech_docs/assurance/verification-artifacts-and-handoff.md) |
 | Host implementations | [Reference Web Host](./tech_docs/hosts/reference-web-host.md) |
 
-The existing tool guide also owns native search spill retrieval and child-control identity/interrupt semantics; the reverse-port guide owns PNG admission/request normalization.
+The tool guide covers native search spill retrieval and child-control identity and interrupt semantics. The reverse-port guide covers model image preparation and attachment concurrency. The compaction guide covers durable image offload and retry.
 
 These guides own module-level current explanation. The sections below retain the cross-module boundaries and authority model.
 

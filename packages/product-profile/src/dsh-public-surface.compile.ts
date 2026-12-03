@@ -35,6 +35,7 @@ import type { CredentialInfo, ResolvedCredential } from "@deepseek-ai/dsh-creden
 import { CompactionEngine, CompactionId } from "@deepseek-ai/dsh-compaction";
 import type { CompactionAgentContext, CompactionResult } from "@deepseek-ai/dsh-compaction";
 import { BasicCompactionEngine } from "@deepseek-ai/dsh-compaction-basic";
+import { apply as applyImageOffload } from "@deepseek-ai/dsh-compaction-image-offload";
 import type { BasicCompactionConfig } from "@deepseek-ai/dsh-compaction-basic";
 import { DEFAULTS as TOOL_RESULT_PRUNER_DEFAULTS, ToolResultPruner } from "@deepseek-ai/dsh-compaction-tool-result-pruner";
 import type { PruneResult, ToolResultPruneConfig } from "@deepseek-ai/dsh-compaction-tool-result-pruner";
@@ -151,6 +152,7 @@ export const dshPublicSurfaceValues = Object.freeze({
   CompactionEngine,
   CompactionId,
   BasicCompactionEngine,
+  applyImageOffload,
   ToolResultPruner,
   TOOL_RESULT_PRUNER_DEFAULTS,
   CommandId,

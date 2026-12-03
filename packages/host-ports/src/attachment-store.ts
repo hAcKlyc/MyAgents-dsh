@@ -26,6 +26,7 @@ import {
 } from "@deepseek-ai/dsh-attachment-local";
 import { symbols, type Context } from "@deepseek-ai/cordis";
 import { createHash } from "node:crypto";
+import pLimit from "p-limit";
 import sharp from "sharp";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isProxy } from "node:util/types";
@@ -526,6 +527,7 @@ export class HostAttachmentStore extends AttachmentStore {
   readonly #scopes = new WeakMap<object, ScopeState>();
   readonly #activeScope = new AsyncLocalStorage<ScopeState>();
   readonly #activeOperations = new Set<Promise<void>>();
+  readonly #imageReads = pLimit(1);
   readonly #leases = new Map<string, LeaseState>();
   readonly #stopController = new AbortController();
   #leaseReservations = 0;
@@ -580,7 +582,18 @@ export class HostAttachmentStore extends AttachmentStore {
   ): Promise<RequestImageAttachment> {
     const store = originalHostAttachmentStore(this);
     if (signal !== undefined) nativeSignal(signal);
-    return store.#track(store.#readImageRequest(normalizeReference(value), target, signal));
+    const ref = normalizeReference(value);
+    return store.#scheduleImageRead(() => store.#readImageRequest(ref, target, signal));
+  }
+
+  #scheduleImageRead<T>(read: () => Promise<T>): Promise<T> {
+    // The adapters can submit every retained image at once. Share slots across
+    // model scopes and hold them through release so reads cannot exhaust the
+    // generation's lease or reverse RPC capacity.
+    const reverseCapacity = this.ctx.hostPorts.maxConcurrentReverseRequests;
+    const concurrency = Math.min(8, this.#maxAttachmentLeases ?? 1, reverseCapacity);
+    if (this.#imageReads.concurrency !== concurrency) this.#imageReads.concurrency = concurrency;
+    return this.#track(this.#imageReads(read));
   }
 
   #bindLeaseLimit(value: number): void {
@@ -855,19 +868,24 @@ export class HostAttachmentStore extends AttachmentStore {
     callerSignal?: AbortSignal,
   ): Promise<RequestImageAttachment> {
     const { scope, signal } = this.#requireScope(callerSignal);
-    const stored = await this.#readImage(normalized, signal);
-    scope.assertCurrent();
-    signal.throwIfAborted();
-    const projected = await readRequestImageFile(scope.stagingRoot, stored, target, signal);
-    scope.assertCurrent();
-    signal.throwIfAborted();
-    if (projected.mediaType !== "image/png") return projected;
-    // Also repair projections of historical attachments without changing their
-    // durable content address or transcript reference.
-    const data = await sharp(projected.data).png().toBuffer();
-    scope.assertCurrent();
-    signal.throwIfAborted();
-    return Object.freeze({ ...projected, data, bytes: data.byteLength, variantId: ImageVariantId(`sha256:${createHash("sha256").update(projected.variantId).update(":host-png-v1:").update(data).digest("hex")}`) });
+    try {
+      const stored = await this.#readImage(normalized, signal);
+      scope.assertCurrent();
+      signal.throwIfAborted();
+      const projected = await readRequestImageFile(scope.stagingRoot, stored, target, signal);
+      scope.assertCurrent();
+      signal.throwIfAborted();
+      if (projected.mediaType !== "image/png") return projected;
+      // Repair projections of historical attachments without changing their
+      // durable content address or transcript reference.
+      const data = await sharp(projected.data).png().toBuffer();
+      scope.assertCurrent();
+      signal.throwIfAborted();
+      return Object.freeze({ ...projected, data, bytes: data.byteLength, variantId: ImageVariantId(`sha256:${createHash("sha256").update(projected.variantId).update(":host-png-v1:").update(data).digest("hex")}`) });
+    } catch (error) {
+      signal.throwIfAborted();
+      throw fixedAttachmentFailure("Could not prepare a conversation image.", "ATTACHMENT_READ_FAILED", error);
+    }
   }
 
   async #readHostImage(input: ReturnType<typeof normalizeHostReference>): Promise<ImageAttachmentRef> {

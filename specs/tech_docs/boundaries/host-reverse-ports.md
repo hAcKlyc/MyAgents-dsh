@@ -62,9 +62,15 @@ Runtime capability adapter
 ```
 
 Attachment leases have an explicit release port: failed release retains the lease for retry, and
-generation shutdown drains or reports remaining cleanup failure. Provider credential material is
+generation shutdown drains or reports remaining cleanup failure. An acquire success that arrives
+after caller cancellation is still validated and its lease is released. Provider credential material is
 bounded by `AsyncLocalStorage` request scope and MCP material by one connection attempt; neither
 has a release RPC. Ordinary Host Tools and Hooks have no lease.
+
+Model image preparation shares a concurrency limit across all request scopes in the generation.
+The attachment store admits at most eight reads at a time, constrained by the negotiated lease
+and reverse request limits. Each read holds its slot through lease cleanup. Waiting reads check
+their original scope and cancellation before acquiring a lease.
 
 The Host registration acknowledgement for an interaction is not the user's answer. The answer returns later through the explicit Host-to-Runtime interaction response method, tied to the same interaction/policy authority.
 
@@ -105,9 +111,13 @@ configuration/components, including re-establishing MCP connections. That is Hos
 not in-generation `HostPortService` reconnect or rebind.
 
 All seven reverse request methods share the negotiated `maxConcurrentReverseRequests` budget
-(`1`–`128`; the reference profile advertises `32`). Exhaustion returns `protocol_overloaded` rather
-than creating an unbounded queue. `rpc/cancel` and `host/interaction/cancel` use the peer's control
-reserve. There is no same-generation reconnect or second transport binding.
+(`1`–`128`; the reference profile advertises `32`). The Runtime reverse service can wait for a
+wire slot via the peer's bounded FIFO. Its existing deadline includes queue time and cancellation
+removes a waiting request. A sent request occupies its wire slot until Host response or transport
+failure, including after caller cancellation. Other callers retain fail-fast overload semantics.
+An inbound slot is freed when its terminal frame begins writing. Post-response callbacks still
+wait for the write to complete.
+`rpc/cancel` and `host/interaction/cancel` use the peer's control reserve.
 
 ## 7. Architecture-correct change path
 

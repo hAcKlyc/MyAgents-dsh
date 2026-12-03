@@ -103,6 +103,10 @@ only through the artifact builder.
 
 ## 6. Current capabilities and limits
 
+The error boundary keeps the image-offload code and validated occurrence count so DSH can recover
+from a model image budget limit. Local model image preparation failures use a fixed attachment
+diagnostic. Provider response messages, image paths and raw causes stay inside their owners.
+
 - Child model selection uses the admitted Host collaboration policy and native child authority. The root-operation profile remains a separate lineage fact; each request revalidates the selected child profile against current Host authorization.
 
 These are implementation facts, not a claim that every Provider implements every optional server tool. Host policy exposes enabled ordinary API Providers and their current models; supported-family execution is independent of optional Provider capabilities.

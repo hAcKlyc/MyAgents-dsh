@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
 
@@ -62,6 +63,7 @@ type PendingRequest = {
   requestFrameCommitted: boolean;
   cancelSent: boolean;
   abortCleanup?: () => void;
+  onCancelledResult?: (result: unknown) => void;
 };
 type InboundRequest = {
   controller: AbortController;
@@ -69,6 +71,13 @@ type InboundRequest = {
   afterResponse: Array<() => void>;
 };
 type WriteSlotWaiter = { resolve(): void; reject(reason: unknown): void };
+type RequestSlotWaiter = { dispatch(): void; reject(reason: Error): void };
+type RequestOptions = {
+  signal?: AbortSignal;
+  waitForCapacity?: boolean;
+  beforeQueuedDispatch?: () => void;
+  onCancelledResult?: (result: unknown) => void;
+};
 type ActiveWriteCompletion = { reject(reason: Error): void };
 type TerminalReservationState = {
   readonly reservationId: string;
@@ -77,6 +86,12 @@ type TerminalReservationState = {
 };
 
 const RECENT_INBOUND_ID_LIMIT = 8_192;
+const MIN_REQUEST_WAITERS = 8;
+
+const requestAbortReason = (signal: AbortSignal): Error => {
+  const reason: unknown = signal.reason;
+  return reason instanceof Error ? reason : new ProtocolError("protocol_cancelled", "Request cancelled", true);
+};
 
 export type JsonRpcPeerOptions = {
   input: Readable;
@@ -182,6 +197,7 @@ export class JsonRpcPeer {
   readonly #authorizeInboundRequest: ((method: string) => void) | undefined;
   readonly #authorizeInboundNotification: ((method: string) => void) | undefined;
   readonly #pending = new Map<RpcId, PendingRequest>();
+  readonly #requestSlotWaiters = new Set<RequestSlotWaiter>();
   readonly #requestHandlers = new Map<string, RequestHandler<RpcMethodName>>();
   readonly #notificationHandlers = new Map<string, NotificationHandler<RpcNotificationName>>();
   readonly #inbound = new Map<RpcId, InboundRequest>();
@@ -235,6 +251,7 @@ export class JsonRpcPeer {
   get inboundRequestCount(): number { return this.#inbound.size; }
   get pendingWriteCount(): number { return this.#pendingWrites; }
   get maxFrameBytes(): number { return this.#limits.maxFrameBytes; }
+  get maxConcurrentReverseRequests(): number { return this.#limits.maxConcurrentReverseRequests; }
 
   updateLimits(limits: ProtocolLimits): void {
     this.#assertOpen();
@@ -249,6 +266,7 @@ export class JsonRpcPeer {
       || this.#outboundTerminalNotifications > validatedLimits.maxPendingRequests
       || this.#terminalReservations.size > validatedLimits.maxPendingRequests
       || this.#pendingWrites > writeQueueCapacity(validatedLimits)
+      || this.#requestSlotWaiters.size > 0
       || this.#writeSlotWaiters.length > 0) {
       throw new ProtocolError("protocol_limit_conflict", "Negotiated limits are below current transport activity");
     }
@@ -279,20 +297,54 @@ export class JsonRpcPeer {
   async request<Name extends RpcMethodName>(
     name: Name,
     params: MethodParams<Name>,
-    options?: { signal?: AbortSignal },
+    options?: RequestOptions,
   ): Promise<MethodResult<Name>> {
     this.#assertOpen();
     this.#assertOutboundMethod(name);
-    if (options?.signal?.aborted === true) {
-      const abortReason: unknown = options.signal.reason;
-      throw abortReason instanceof Error
-        ? abortReason
-        : new ProtocolError("protocol_cancelled", "Request cancelled", true);
-    }
-    if (this.#pending.size >= outboundRequestCapacity(this.#role, this.#limits)) {
+    const signal = options?.signal;
+    if (signal?.aborted === true) throw requestAbortReason(signal);
+    const capacity = outboundRequestCapacity(this.#role, this.#limits);
+    const full = this.#pending.size >= capacity || this.#requestSlotWaiters.size > 0;
+    if (full && (options?.waitForCapacity !== true
+      || this.#requestSlotWaiters.size >= Math.max(MIN_REQUEST_WAITERS, capacity))) {
       throw new ProtocolError("protocol_overloaded", "Maximum pending request count reached", true);
     }
     const validatedParams = validateMethodParams(name, params);
+    if (!full) return this.#dispatchRequest(name, validatedParams, options);
+    const runInContext = AsyncLocalStorage.snapshot();
+    return new Promise((resolve, reject) => {
+      const dispose = () => {
+        this.#requestSlotWaiters.delete(waiter);
+        signal?.removeEventListener("abort", onAbort);
+      };
+      const onAbort = () => { if (signal !== undefined) waiter.reject(requestAbortReason(signal)); };
+      const waiter: RequestSlotWaiter = {
+        dispatch: () => {
+          dispose();
+          try {
+            resolve(runInContext(() => {
+              options?.beforeQueuedDispatch?.();
+              return this.#dispatchRequest(name, validatedParams, options);
+            }));
+          } catch (error) {
+            reject(asDispatchError(error));
+          }
+        },
+        reject: (reason) => { dispose(); reject(reason); },
+      };
+      this.#requestSlotWaiters.add(waiter);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  async #dispatchRequest<Name extends RpcMethodName>(
+    name: Name,
+    validatedParams: MethodParams<Name>,
+    options?: RequestOptions,
+  ): Promise<MethodResult<Name>> {
+    this.#assertOpen();
+    const signal = options?.signal;
+    if (signal?.aborted === true) throw requestAbortReason(signal);
     const requestId = `${this.#idPrefix}:${this.#nextId++}`;
     const promise = new Promise<unknown>((resolve, reject) => {
       const pending: PendingRequest = {
@@ -302,8 +354,9 @@ export class JsonRpcPeer {
         cancelled: false,
         requestFrameCommitted: false,
         cancelSent: false,
+        ...(options?.onCancelledResult === undefined ? {} : { onCancelledResult: options.onCancelledResult }),
       };
-      if (options?.signal !== undefined) {
+      if (signal !== undefined) {
         const onAbort = () => {
           const active = this.#pending.get(requestId);
           if (active === undefined || active.cancelled) return;
@@ -311,13 +364,10 @@ export class JsonRpcPeer {
           active.abortCleanup?.();
           delete active.abortCleanup;
           if (active.requestFrameCommitted) this.#sendCancellation(requestId, active);
-          const abortReason: unknown = options.signal?.reason;
-          reject(abortReason instanceof Error
-            ? abortReason
-            : new ProtocolError("protocol_cancelled", "Request cancelled", true));
+          reject(requestAbortReason(signal));
         };
-        options.signal.addEventListener("abort", onAbort, { once: true });
-        pending.abortCleanup = () => options.signal?.removeEventListener("abort", onAbort);
+        signal.addEventListener("abort", onAbort, { once: true });
+        pending.abortCleanup = () => signal.removeEventListener("abort", onAbort);
       }
       this.#pending.set(requestId, pending);
     });
@@ -334,8 +384,17 @@ export class JsonRpcPeer {
         this.#pending.delete(requestId);
         pending?.abortCleanup?.();
         pending?.reject(error);
+        this.#dispatchWaitingRequests();
       });
     return promise as Promise<MethodResult<Name>>;
+  }
+
+  #dispatchWaitingRequests(): void {
+    const capacity = outboundRequestCapacity(this.#role, this.#limits);
+    for (const waiting of this.#requestSlotWaiters) {
+      if (this.#closed || this.#pending.size >= capacity) return;
+      waiting.dispatch();
+    }
   }
 
   async notify<Name extends RpcNotificationName>(name: Name, params: NotificationParams<Name>): Promise<void> {
@@ -443,6 +502,7 @@ export class JsonRpcPeer {
     for (const completion of this.#activeWriteCompletions) completion.reject(reason);
     this.#activeWriteCompletions.clear();
     for (const waiter of this.#writeSlotWaiters.splice(0)) waiter.reject(reason);
+    for (const waiter of this.#requestSlotWaiters) waiter.reject(reason);
     for (const pending of this.#pending.values()) {
       pending.abortCleanup?.();
       pending.reject(reason);
@@ -612,11 +672,15 @@ export class JsonRpcPeer {
           : frame.error.code === JSON_RPC_ERROR.overloaded;
         pending.reject(new ProtocolError(remoteCode, frame.error.message, retryable));
       }
+      this.#dispatchWaitingRequests();
       return;
     }
     try {
       const result = validateMethodResult(pending.method, frame.result);
-      if (!pending.cancelled) pending.resolve(result);
+      // Advance admitted waiters before a late-result owner queues cleanup.
+      this.#dispatchWaitingRequests();
+      if (pending.cancelled) pending.onCancelledResult?.(result);
+      else pending.resolve(result);
     } catch (error) {
       pending.reject(error);
       this.#fatal(error instanceof ProtocolError
@@ -877,6 +941,9 @@ export class JsonRpcPeer {
           };
           this.#activeWriteCompletions.add(completion);
           try {
+            // A remote peer may act on this terminal before the local write
+            // callback runs. The handler has already fixed its outcome.
+            if (!("method" in frame)) this.#inbound.delete(frame.id);
             this.#output.write(payload, finish);
           } catch (error) {
             finish(error instanceof Error ? error : new Error("Writable.write threw a non-Error value"));

@@ -1,13 +1,16 @@
 import type { Context } from "@deepseek-ai/cordis";
+import { AttachmentError } from "@deepseek-ai/dsh-attachment";
 import { credentialRef } from "@deepseek-ai/dsh-credentials";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import {
   assertUsableApiKey,
+  IMAGE_OFFLOAD_REQUIRED_CODE,
   LlmAdapter,
   LlmError,
   resolveRetryPolicy,
   type GenerateOptions,
   type LlmModelInfo,
+  type LlmFailure,
   type ModelModality,
   type LlmProviderInfo,
   type LlmResolvedModelInfo,
@@ -31,12 +34,12 @@ import {
   type DeepSeekConnectionOptions,
   type RequestDefaults,
 } from "@deepseek-ai/dsh-llm-deepseek";
-import type {
-  HostCredentialProviderController,
-  HostCredentialProvider,
-  HostProviderCredentialBinding,
-  HostProviderRequestScope,
-  HostAttachmentRequestScopeInput,
+import {
+  type HostCredentialProviderController,
+  type HostCredentialProvider,
+  type HostProviderCredentialBinding,
+  type HostProviderRequestScope,
+  type HostAttachmentRequestScopeInput,
 } from "@myagents-dsh/host-ports";
 import {
   HOST_CANONICAL_WEB_ADAPTER_ID,
@@ -664,8 +667,28 @@ const safeProviderFailureCode = (value: unknown): string => {
   return SAFE_PROVIDER_ERROR_CODES.has(value) ? value : "PROVIDER_FAILURE";
 };
 
+const localImageReadFailure: LlmFailure = Object.freeze({
+  code: "ATTACHMENT_READ_FAILED",
+  message: "Could not prepare a conversation image.",
+});
+
+const safeImageFailure = (failure: unknown): LlmFailure | undefined => {
+  if (failure === null || typeof failure !== "object" || isProxy(failure)) return undefined;
+  const code: unknown = Object.getOwnPropertyDescriptor(failure, "code")?.value;
+  if (code === localImageReadFailure.code) return localImageReadFailure;
+  const count: unknown = Object.getOwnPropertyDescriptor(failure, "offloadImages")?.value;
+  if (code !== IMAGE_OFFLOAD_REQUIRED_CODE || typeof count !== "number"
+    || !Number.isSafeInteger(count) || count < 1) return undefined;
+  return { code, offloadImages: count, message: "Conversation images exceed the model request budget." };
+};
+
 const sanitizeProviderFailure = (error: unknown, label = "Provider"): LlmError => {
+  if (!isProxy(error) && error instanceof AttachmentError && error.code === localImageReadFailure.code) {
+    return LlmError.fromFailure(localImageReadFailure);
+  }
   if (!isProxy(error) && error instanceof LlmError) {
+    const imageFailure = safeImageFailure(Object.getOwnPropertyDescriptor(error, "failure")?.value);
+    if (imageFailure !== undefined) return LlmError.fromFailure(imageFailure);
     const code = Object.getOwnPropertyDescriptor(error, "code");
     if (code !== undefined && "value" in code && typeof code.value === "string") {
       return LlmError.fromFailure({ message: `${label} request failed`, code: safeProviderFailureCode(code.value) });
@@ -681,7 +704,7 @@ const sanitizeProviderChunk = (chunk: StreamChunk, label = "Provider"): StreamCh
     type: "finish" as const,
     reason: Object.freeze({
       kind: chunk.reason.kind,
-      failure: Object.freeze({
+      failure: Object.freeze((chunk.reason.kind === "error" ? safeImageFailure(chunk.reason.failure) : undefined) ?? {
         code: safeProviderFailureCode(chunk.reason.failure.code),
         message: `${label} request ${chunk.reason.kind === "aborted" ? "cancelled" : "failed"}`,
       }),
