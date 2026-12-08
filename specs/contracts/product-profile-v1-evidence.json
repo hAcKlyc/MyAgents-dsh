@@ -4,15 +4,15 @@
   "batch1Candidate": {
     "activationState": "workstream-evidence-only",
     "installedPluginCount": 28,
-    "profileDigest": "62a6fa9176202a7926c97f17253dae4aa51c32853cc3f0a7949126ef30de54e5"
+    "profileDigest": "8efe9f46528d18592c6d47dc40d439d2f8d8250bd05c69f7bf2cdf6c822fc60b"
   },
   "formatVersion": 1,
   "generator": "scripts/generate-product-profile.ts",
   "installedPluginCount": 0,
   "outputs": {
-    "batch-1-candidate-profile-v1.json": "62a6fa9176202a7926c97f17253dae4aa51c32853cc3f0a7949126ef30de54e5",
-    "official-product-profile-v1.json": "ce8f7cfb1573f591a83370b11873d09939d585ab09a8a84efdc91a5603826cf2",
-    "official-profile-authority.generated.ts": "0a431c08f1f23e2e32676393a2979a7a97d1408d9695e63549370d082109aa71",
+    "batch-1-candidate-profile-v1.json": "8efe9f46528d18592c6d47dc40d439d2f8d8250bd05c69f7bf2cdf6c822fc60b",
+    "official-product-profile-v1.json": "0e9077a0adfdd3b58f407e7adcbe91eacf82a769b3640c4b3e1b04628ee36a04",
+    "official-profile-authority.generated.ts": "55687b23fce46c77825d4d5a277c572e63b6dd5083aec6f4d4582bbca8889226",
     "platform-targets-v1.json": "5dbf166f30dc93d1383bcee9980917bb710503eb0ce668f23880116196b43453"
   },
   "platformEvidenceStates": {
@@ -21,6 +21,6 @@
     "linux-x64": "implementation-complete_pending-native-validation",
     "win32-x64": "implementation-complete_pending-native-validation"
   },
-  "profileDigest": "ce8f7cfb1573f591a83370b11873d09939d585ab09a8a84efdc91a5603826cf2",
+  "profileDigest": "0e9077a0adfdd3b58f407e7adcbe91eacf82a769b3640c4b3e1b04628ee36a04",
   "profileId": "myagents-dsh-official-v1"
 }
