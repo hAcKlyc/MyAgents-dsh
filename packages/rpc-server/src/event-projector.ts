@@ -1264,7 +1264,7 @@ export class RuntimeEventProjector {
         this.#observedSourceSequence = undefined;
         if (productSnapshot.state !== "ready") this.#hydratingSourceSession = session;
       }
-      if (this.#hydratingSourceSession === session) {
+      if (this.#hydratingSourceSession === session && productSnapshot.state !== "ready") {
         if (this.#observedSourceSequence !== undefined
           && source.seq !== this.#observedSourceSequence + 1) {
           throw new ProtocolError(
@@ -1275,9 +1275,9 @@ export class RuntimeEventProjector {
         this.#sourceSession = session;
         this.#observedSourceSequence = source.seq;
         this.#nextSourceSequence = source.seq + 1;
-        if (productSnapshot.state !== "ready") return;
-        this.#hydratingSourceSession = undefined;
+        return;
       }
+      this.#hydratingSourceSession = undefined;
       if (!Number.isSafeInteger(source.seq) || source.seq < 0) {
         throw new TypeError("projected DSH Session sequence is invalid");
       }

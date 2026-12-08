@@ -143,6 +143,7 @@ Product coordination is implemented inside Cordis as DSH-native services:
 - `ProductComponentService`: desired/effective component staging and atomic promotion.
 - `HostPortService` definitions and RPC-backed providers.
 - `ProductSessionService`: generation-wide canonical workspace binding, one-primary-Session admission and exact DSH `AgentHandle` ownership, native RPC session projection, read cursors, and mutation coordination. The official composition installs its exact-object permit through the pinned public `SessionStore` and `AgentRegistry` pre-publication guards; DSH remains the Session/Agent registry and lifecycle authority. Native child reports use DSH catalog/Inbox provenance and gain Product operation correlation at the awaited pre-step boundary.
+  The same [resume boundary](./tech_docs/runtime/configuration-and-generations.md#4-admission-and-replacement-flow) applies the admitted model selection before Agent publication.
 - Composition preflight and native RPC admission: exact graph, artifact, environment and protocol checks. These are checks in existing owners, not a separate invariant service.
 
 These services coordinate DSH; they do not drive a second model loop.

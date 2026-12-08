@@ -89,9 +89,10 @@ primary Session reaches ready bind point
 The ready baseline is bounded status, not transcript replay. It freezes `head` and requires the DSH
 projection cut at `asOfSeq = head - 1`; changes captured synchronously while the baseline is emitted
 remain queued as the live suffix. Baseline envelopes are sent before the create/resume binding result.
-The projector refuses an unexplained non-quiescent Session-object replacement. It does not bind or
-expose SQLite storage-generation identity; persistence owns that validation. Product terminal
-projection still requires the admission-time notification reservation.
+The projector refuses an unexplained non-quiescent Session-object replacement. During a quiescent
+replacement, unpublished setup events advance the hydration cursor. The first event after publication
+continues from that cursor on the live path. Persistence owns SQLite storage-generation validation.
+Product terminal projection still requires the admission-time notification reservation.
 
 Three sequence spaces must not be confused. `runtime/event.sequence` increments per emitted
 envelope within one process generation; ready baseline entries have no durable source sequence.

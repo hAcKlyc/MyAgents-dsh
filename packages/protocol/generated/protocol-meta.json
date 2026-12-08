@@ -30,9 +30,9 @@
   "capabilityProfileDigest": "ee13c2ba6852498a4d7a3c2f26ef6026dd8fa9697b442f3f7b878f1a3988d809",
   "contractSourceSha256": "c43400911ba7a05b055ee6195acc681f7a00788f991113b52dd33e1fc79af8df",
   "developmentDshVersion": "0.2.2-rc.5",
-  "dshArtifactManifestSha256": "1f7cd5b0752fbeebb1dcf3f7f8a4359f7abb4c095f4c2c41049d64bd6684eae1",
+  "dshArtifactManifestSha256": "8ab374bb29c8fd536dee86c1fdf03aff4edec3fee88058b2b56cbb9f2c965ed8",
   "dshEngineVersion": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",
-  "fixturesSha256": "3bbb2556c979cdc9ed7928d67aababbf05f8461337a93f0cc2f8f9fb1a44a983",
+  "fixturesSha256": "5310ed5ab51e9750a80904ff5d975340af32c8a895dd0b0ac89be756850f9c16",
   "hostMethods": [
     "initialize",
     "runtime/status",
@@ -99,7 +99,7 @@
     "host/attachment/acquire",
     "host/attachment/release"
   ],
-  "runtimeVersion": "0.1.26",
-  "schemaSha256": "21172eac56036f94eb2d4f494c86199d46893f8e3e67d51819c3e1c8a0cc89ec",
+  "runtimeVersion": "0.1.27",
+  "schemaSha256": "6899d91abb7200f3d9bb9a372453611039045e3ccd767f594cb3c035edb7d13a",
   "sessionFormat": "dsh-session-events-v2"
 }

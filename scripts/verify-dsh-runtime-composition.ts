@@ -1647,6 +1647,7 @@ const main = (): void => {
           "model_request",
           "availability",
           "model_request",
+          "model_request",
         ])
       || hostCredentialModelEvidence.childModelRequestBound !== true
       || hostCredentialModelEvidence.nativeAsyncChildJoined !== true

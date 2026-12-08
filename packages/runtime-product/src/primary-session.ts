@@ -1597,6 +1597,13 @@ class DshPrimarySessionBackend implements PrimarySessionBackend {
           registerRootSystemContext(agentContext, request.systemContext);
           request.signal.throwIfAborted();
           await this.validateResume?.(agent, request);
+          request.signal.throwIfAborted();
+          // A restored request header takes precedence over AgentOptions.
+          const { providerRouteId: provider, modelId: model } = request.params.provider;
+          const selected = agent.model.current();
+          if (selected?.provider !== provider || selected.model !== model) {
+            agent.model.select({ provider, model });
+          }
           if (!await this.context.sessions.flush(agent.session)) throw new Error("primary Session setup has no durability provider");
           request.signal.throwIfAborted();
           this.assertPublicationCurrent?.(agent, request);

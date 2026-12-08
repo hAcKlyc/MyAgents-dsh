@@ -1741,12 +1741,15 @@ let captureHostModelPermissionRevision = (): string => {
 let captureHostModelPlanRevision = (): string => {
   throw new Error("Host model plan authority is not installed");
 };
+let captureHostModelProfileRevision = (): string => {
+  throw new Error("Host model profile authority is not installed");
+};
 const hostModelComposition = await composeDshRootServices({
   adapter: new ScriptedFakeLlmAdapter({ provider: "fixture-bootstrap", model: "unused" }),
   operationBirthAuthority: Object.freeze({
     capture: (value: MethodParams<"turn/start">) => Object.freeze({
       configRevision: value.configRevision,
-      modelProfileRevision: hostModelProfile.revision,
+      modelProfileRevision: captureHostModelProfileRevision(),
       componentRevision: artifactExtensionSnapshot.revision,
       componentDigest: artifactExtensionSnapshot.digest,
       toolCatalogRevision: validatedArtifactToolCatalog.revision,
@@ -1831,6 +1834,7 @@ captureHostModelPermissionRevision = () => hostModelComposition.context.productP
 captureHostModelPlanRevision = () => hostModelComposition.context.productPlan.currentRevision(
   hostModelComposition.context.productSession.requireAgent(),
 );
+captureHostModelProfileRevision = () => hostModelComposition.context.productSession.requireOperationModelProfileRevision();
 assert.deepEqual(hostModelComposition.snapshot().providers, ["deepseek-official", "fixture-bootstrap"]);
 assert.equal(hostModelComposition.snapshot().hostModelPlane, "installed");
 const hostModelInput = new PassThrough();
@@ -1937,12 +1941,13 @@ const hostModelRootEvents: SessionEvent[] = [];
 hostModelComposition.context.on("session/event", (session, event) => {
   if (session === hostModelNativeRootSession) hostModelRootEvents.push(event);
 });
+const nextHostModelId = "deepseek-artifact-fixture-next";
 const hostModelMessagesSse = (block: { type: "text"; text: string } | {
   type: "tool_use"; id: string; name: string; input: Record<string, unknown>;
-}): string => {
+}, model: string): string => {
   const tool = block.type === "tool_use";
   const events = [
-    { type: "message_start", message: { id: "artifact-message", model: hostModelProfile.modelId, usage: { input_tokens: 2, output_tokens: 0 } } },
+    { type: "message_start", message: { id: "artifact-message", model, usage: { input_tokens: 2, output_tokens: 0 } } },
     { type: "content_block_start", index: 0, content_block: tool
       ? { type: "tool_use", id: block.id, name: block.name, input: {} }
       : { type: "text", text: "" } },
@@ -1966,6 +1971,7 @@ globalThis.fetch = async (_input: string | URL | Request, init?: RequestInit): P
   const requestBody = init?.body;
   assert.ok(typeof requestBody === "string");
   const body = JSON.parse(requestBody) as {
+    model: string;
     messages: { role: string; content: { type: string; text?: string; tool_use_id?: string; is_error?: boolean }[] }[];
     tools?: { name: string }[];
   };
@@ -1973,6 +1979,8 @@ globalThis.fetch = async (_input: string | URL | Request, init?: RequestInit): P
   const userText = userBlocks.filter(({ type }) => type === "text").map(({ text }) => text);
   const results = userBlocks.filter(({ type }) => type === "tool_result");
   const operationId = credential.authority.clientOperationId;
+  assert.equal(body.model, credential.authority.expectedConfigRevision === "artifact-host-model-config-v2"
+    ? nextHostModelId : hostModelProfile.modelId);
   let block: Parameters<typeof hostModelMessagesSse>[0];
   if (operationId?.startsWith("artifact-host-model-utility-") === true) {
     assert.deepEqual(body.tools ?? [], []);
@@ -1982,6 +1990,10 @@ globalThis.fetch = async (_input: string | URL | Request, init?: RequestInit): P
       : "Return one concise utility result after configuration replacement."]);
     hostModelWireOwners.push(operationId);
     block = { type: "text", text: "utility credential route verified" };
+  } else if (operationId === "artifact-host-model-switch-turn") {
+    assert.ok(userText.includes("continue through the newly admitted model"));
+    hostModelWireOwners.push(operationId);
+    block = { type: "text", text: "switched model route verified" };
   } else if (credential.authority.rootCallId?.startsWith("child-model-") === true) {
     assert.equal(operationId, "artifact-host-model-operation");
     assert.ok(userText.includes(hostModelChildPrompt));
@@ -2016,7 +2028,7 @@ globalThis.fetch = async (_input: string | URL | Request, init?: RequestInit): P
       block = { type: "text", text: "root credential and MCP route verified" };
     }
   }
-  return new Response(hostModelMessagesSse(block), {
+  return new Response(hostModelMessagesSse(block, body.model), {
     headers: { "content-type": "text/event-stream" }, status: 200,
   });
 };
@@ -2088,6 +2100,8 @@ try {
   const nextHostModelProfile = Object.freeze({
     ...hostModelProfile,
     revision: "artifact-host-model-profile-v2",
+    modelId: nextHostModelId,
+    contextWindow: 32_768,
   });
   const appliedConfig = await hostModelClient.configApply({
     revision: "artifact-host-model-config-v2",
@@ -2122,6 +2136,24 @@ try {
   });
   assert.equal(utilityAfterConfig.state, "succeeded");
   assert.equal(utilityAfterConfig.text, "utility credential route verified");
+  assert.equal(hostModelComposition.context.productSession.requireAgent().id, hostModelAgent.id);
+  assert.deepEqual(await hostModelComposition.context.sdkOperations.start({
+    clientOperationId: "artifact-host-model-switch-turn",
+    clientUserMessageId: "artifact-host-model-switch-message",
+    input: { parts: [{ kind: "text", text: "continue through the newly admitted model" }] },
+    configRevision: "artifact-host-model-config-v2",
+    extensionDigest: hostModelComposition.context.productComponents.catalog().digest,
+    executionEnvironmentRevision: initializeRequest.executionEnvironment.revision,
+    executionEnvironmentDigest: initializeRequest.executionEnvironment.digest,
+    limits: { maxTurns: 1, maxDurationMs: 30_000 },
+    origin: { kind: "headless", scenario: "artifact-host-model" },
+  }), { state: "accepted", clientOperationId: "artifact-host-model-switch-turn" });
+  await waitUntil(
+    () => hostModelComposition.context.sdkOperations.lookup("artifact-host-model-switch-turn")?.state === "terminal",
+    "root turn on switched Host model",
+  );
+  const switchedTurn = hostModelComposition.context.sdkOperations.lookup("artifact-host-model-switch-turn")?.terminal;
+  assert.equal(switchedTurn?.kind, "succeeded", JSON.stringify(switchedTurn));
 } finally {
   hostModelChildResponse.resolve(undefined);
   globalThis.fetch = previousFetch;
@@ -2130,18 +2162,18 @@ const hostModelChildJoined = hostModelWireOwners.includes("root-child-result");
 assert.equal(hostModelChildJoined, true);
 assert.deepEqual([...hostModelWireOwners].sort(), [
   "child", "root-delegate", "root-mcp", "root-idle", "root-child-result",
-  "artifact-host-model-utility-v1", "artifact-host-model-utility-v2",
+  "artifact-host-model-utility-v1", "artifact-host-model-utility-v2", "artifact-host-model-switch-turn",
 ].sort());
 const hostModelMaterialRequests = hostModelCredentialCalls.filter((request) =>
   request.subject === "provider" && request.purpose === "model_request");
 assert.deepEqual([...hostModelAuthorization].sort(), hostModelMaterialRequests.map((request) =>
   `${hostModelSecret}:${request.modelRequestId}`).sort());
-assert.equal(hostModelWireAuthority.size, 7);
+assert.equal(hostModelWireAuthority.size, 8);
 assert.ok(hostModelInteractionCalls.length > 0);
-assert.equal(hostModelCredentialCalls.length, 9);
+assert.equal(hostModelCredentialCalls.length, 10);
 assert.deepEqual(hostModelCredentialCalls.filter((request) => request.subject === "provider" && request.purpose === "availability")
   .map(({ profileRevision }) => profileRevision), [hostModelProfile.revision, "artifact-host-model-profile-v2"]);
-assert.equal(hostModelMaterialRequests.length, 7);
+assert.equal(hostModelMaterialRequests.length, 8);
 const hostModelMaterialRequest = hostModelCredentialCalls[1];
 assert.ok(hostModelMaterialRequest?.subject === "provider"
   && hostModelMaterialRequest.purpose === "model_request");
