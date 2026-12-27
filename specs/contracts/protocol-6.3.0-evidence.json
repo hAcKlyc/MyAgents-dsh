@@ -12,11 +12,11 @@
     "reverseMethodCount": 7
   },
   "outputs": {
-    "host-client.generated.ts": "50a2bdea9b63da686b71897f09103d6a9e69a83589923d980da9ecca7cbad4c5",
-    "protocol-fixtures.json": "5310ed5ab51e9750a80904ff5d975340af32c8a895dd0b0ac89be756850f9c16",
-    "protocol-meta.json": "0d295442c6714465dfcc5e24d185f8240a5fd0c402409508798745e513ec8060",
-    "protocol.schema.json": "6899d91abb7200f3d9bb9a372453611039045e3ccd767f594cb3c035edb7d13a",
-    "public-contract.generated.ts": "88f6e3947fcc6cf05420b5cfc89e41f2f3f3f9a69972e3b33280f9f7f3562209"
+    "host-client.generated.ts": "48041fc5c482d0552de533b00a6aebe63f88044de8ba0b30ca4e083f883ad3f1",
+    "protocol-fixtures.json": "b6806f1e7094ba976d6fc058671ce918ba8acdc0f6c60b832790c7941c3f13d4",
+    "protocol-meta.json": "ff07f0d3bfc2ac194af6713042a7befbf4d9ac691122039e5aab9c7064d84b4e",
+    "protocol.schema.json": "60b81f847c2c9eb5cccaa27f1100f50c93d81ef4d834f48dddc3b65e40a27814",
+    "public-contract.generated.ts": "1dc4f23bae8fee0691568a8850619754e20f5c53a237abb27333cc043c1e18d1"
   },
   "protocolVersion": "6.3.0"
 }

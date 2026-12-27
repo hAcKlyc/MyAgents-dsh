@@ -1,5 +1,6 @@
 import type {} from "@deepseek-ai/dsh-subagent";
 import type {} from "@deepseek-ai/dsh-agent-instructions";
+import type {} from "@deepseek-ai/dsh-repeat-tool-reminder";
 import { installNativeRootContext } from "@myagents-dsh/runtime-product";
 import { installProductContextProjection, ownsRootContextMessage } from "@myagents-dsh/tools-agent";
 import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
@@ -510,6 +511,43 @@ describe("durable product-operation fold", () => {
         ?? "missing-message",
       dshTurn: 1,
     }), fixture.agent.id)).toThrow("open DSH turn boundary");
+  });
+
+  it.each([3, 5, 8])("recognizes an exact persisted repeat reminder at threshold %i during live and cold validation", async (count) => {
+    const owner = (agent: Agent, source: MessageSource | undefined, id: string) =>
+      ownsRootContextMessage(agent.session, source, id, agent.ctx);
+    const fixture = await mountService(undefined, undefined, undefined, undefined, undefined, true, undefined, undefined, owner);
+    await fixture.context.plugin(SessionProjectionRegistry);
+    await installProductContextProjection(fixture.context);
+    await fixture.service.start(params());
+    fixture.agent.session.append("turn/start", { turn: 1 });
+    fixture.inbox.claim("next-turn", 1);
+    const message = freezeMessage({
+      id: MessageId("native-repeat-notice"), role: "user",
+      source: { kind: "repeat-tool-reminder", form: "notice", summary: `browser_snapshot × ${count}` },
+      content: [{ type: "text", text: "Check prior results" }],
+    });
+    expect(owner(fixture.agent, message.source, message.id)).toBe(false);
+    fixture.agent.steer(message);
+    expect(owner(fixture.agent, message.source, message.id)).toBe(true);
+    expect(owner(fixture.agent, { kind: "repeat-tool-reminder", form: "notice", summary: "unrelated × 3" }, message.id)).toBe(false);
+    expect(owner(fixture.agent, message.source, "unrelated-id")).toBe(false);
+    if (count === 5) expect(fixture.inbox.remove(message.id)).toBe(true);
+    else {
+      fixture.inbox.claim("next-step", 1);
+      fixture.agent.session.append("user/message", message, { surfaceOp: "append" });
+    }
+    fixture.agent.session.append("turn/end", { turn: 1, reason: { kind: "aborted", reason: { kind: "disposed" } } });
+    expect(() => fixture.service.validatePersisted(fixture.agent)).not.toThrow();
+    const events = [...fixture.events];
+    const recovered = await mountService(undefined, events, undefined, undefined, undefined, true, undefined, undefined, owner);
+    await recovered.context.plugin(SessionProjectionRegistry);
+    await installProductContextProjection(recovered.context);
+    expect(() => recovered.service.validatePersisted(recovered.agent)).not.toThrow();
+    expect(recovered.service.snapshot().operations).toHaveLength(1);
+    expect(recovered.service.snapshot().recoveryRequired).toBe(false);
+    expect(events.filter((event) => event.type === "myagents/operation/claimed")).toHaveLength(1);
+    expect(() => foldProductOperations(events, fixture.agent.id)).toThrow();
   });
 
   it.each(["claim", "cancel"] as const)("preserves native instruction reconciliation through live and cold operation validation (%s)", async (action) => {

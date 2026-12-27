@@ -9,7 +9,7 @@ import {
   type MethodParams,
   type MethodResult,
 } from "@myagents-dsh/protocol";
-import { isProxy } from "node:util/types";
+import { isPromise, isProxy } from "node:util/types";
 
 import {
   buildExtensionCatalog,
@@ -349,7 +349,7 @@ const normalizePlan = (
   value: unknown,
   component: ExtensionComponent,
 ): PreparedComponentPlan => {
-  const plan = exactObject(value, ["status", "contributions", "dispose"], ["reason"], "prepared component plan");
+  const plan = exactObject(value, ["status", "contributions", "dispose"], ["reason", "browserPreparation"], "prepared component plan");
   if (plan.status !== "ready" && plan.status !== "degraded" && plan.status !== "needs_auth") {
     throw new TypeError("prepared component status is invalid");
   }
@@ -381,8 +381,15 @@ const normalizePlan = (
       });
     },
   );
+  const preparation = plan.browserPreparation;
+  if (preparation !== undefined && (!isPromise(preparation) || isProxy(preparation)
+    || component.kind !== "mcp" || !["playwright", "myagents-browser"].includes(component.id)
+    || plan.status !== "degraded" || reason !== "mcp_browser_preparing" || contributions.length !== 0)) {
+    throw new TypeError("pending browser preparations cannot publish tools");
+  }
   return Object.freeze({
     status: plan.status,
+    ...(preparation === undefined ? {} : { browserPreparation: preparation as Promise<void> }),
     ...(reason === undefined ? {} : { reason }),
     contributions: Object.freeze(contributions),
     dispose: async () => {
@@ -407,6 +414,7 @@ export class ProductComponentService extends Service {
   #serial: Promise<void> = Promise.resolve();
   #closePromise: Promise<void> | undefined;
   #recoveryRequired = false;
+  readonly #browserOutcomes = new WeakMap<ComponentStatus, string>();
   readonly #revisionDigests = new Map<string, string>();
   readonly #retired = new Set<CommittedGeneration>();
   readonly #retirements = new Set<Promise<void>>();
@@ -641,11 +649,22 @@ export class ProductComponentService extends Service {
           }));
           continue;
         }
-        statuses.push(Object.freeze({
+        const status = Object.freeze({
           key: `${component.kind}:${component.id}`,
           state: plan.status,
           ...(plan.reason === undefined ? {} : { reason: plan.reason }),
-        }));
+        });
+        statuses.push(status);
+        if (plan.browserPreparation !== undefined) {
+          // Retain only the disposer. An explicit new generation must still
+          // reauthorize and activate this resource before any tool is exposed.
+          plans.push(plan);
+          void plan.browserPreparation.then(
+            () => { this.#browserOutcomes.set(status, "mcp_browser_prepared"); },
+            () => { this.#browserOutcomes.set(status, "mcp_prepare_failed"); },
+          );
+          continue;
+        }
         if (plan.status !== "ready") {
           await plan.dispose();
           continue;
@@ -956,7 +975,10 @@ export class ProductComponentService extends Service {
       desiredRevision,
       effectiveRevision,
       state,
-      components,
+      components: components.map((component) => {
+        const reason = this.#browserOutcomes.get(component);
+        return reason === undefined ? component : Object.freeze({ ...component, reason });
+      }),
     }));
   }
 

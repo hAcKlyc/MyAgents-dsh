@@ -4,9 +4,12 @@ import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+import { isDeepStrictEqual } from "node:util";
 import { isProxy } from "node:util/types";
 
 import type {
+  McpConnection,
+  McpListedTool,
   McpConnectionFactory,
   McpConnectionFactoryInput,
 } from "./compiler.js";
@@ -142,6 +145,8 @@ const parseHttpMessages = (contentType: string, text: string): readonly JSONRPCM
   return Object.freeze([JSON.parse(text) as JSONRPCMessage]);
 };
 
+class ExpiredHttpSession extends Error {}
+
 class ManagedHttpTransport implements Transport {
   onclose?: () => void;
   onerror?: (error: Error) => void;
@@ -206,6 +211,9 @@ class ManagedHttpTransport implements Transport {
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
+      if (response.status === 404 && headers.has("mcp-session-id")) {
+        throw new ExpiredHttpSession("MCP session expired (404). The request was not replayed. Check the page before continuing.");
+      }
       throw new Error(`managed MCP HTTP request failed with status ${String(response.status)}`);
     }
     const nextSessionId = response.headers.get("mcp-session-id");
@@ -373,7 +381,7 @@ export const createManagedMcpConnectionFactory = (
     throw new TypeError("managed MCP transport requires the direct-root composition Context");
   }
   const config = normalizeConfig(value);
-  return createSdkMcpConnectionFactory(Object.freeze({
+  const sdk = createSdkMcpConnectionFactory(Object.freeze({
     createTransport: (input: McpConnectionFactoryInput): Promise<Transport> => {
       input.signal.throwIfAborted();
       if (input.descriptor.transport === "stdio") {
@@ -402,4 +410,73 @@ export const createManagedMcpConnectionFactory = (
       })));
     },
   }));
+  return Object.freeze({
+    connect: async (input: McpConnectionFactoryInput): Promise<McpConnection> => {
+      let current = await sdk.connect(input);
+      if (input.serverId !== "myagents-browser" || input.descriptor.transport !== "http") return current;
+      // A browser Worker change keeps the outer session alive. Only the loss
+      // of that exact MCP session permits a fresh handshake, never a replay.
+      let expired = false;
+      let closed = false;
+      let catalog: readonly McpListedTool[] | undefined;
+      let replacement: Promise<void> | undefined;
+      const renew = async (): Promise<void> => {
+        const deadline = new AbortController();
+        const timer = setTimeout(() => deadline.abort(), 2_000);
+        timer.unref();
+        try {
+          const fresh = await sdk.connect({ ...input, signal: AbortSignal.any([input.signal, deadline.signal]) });
+          try {
+            const tools = await fresh.listTools(deadline.signal);
+            deadline.signal.throwIfAborted();
+            clearTimeout(timer);
+            if (closed || !catalog || !isDeepStrictEqual(tools, catalog)) {
+              throw new Error("Browser tool catalog changed. Refresh the extension before continuing.");
+            }
+          } catch (error) {
+            await fresh.close();
+            throw error;
+          }
+          const old = current;
+          current = fresh;
+          expired = false;
+          await old.close();
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+      const connection: McpConnection = {
+        listTools: async (signal) => {
+          catalog = await current.listTools(signal);
+          return catalog;
+        },
+        callTool: async (name, args, signal) => {
+          signal.throwIfAborted();
+          if (expired && !closed) {
+            replacement ??= renew().finally(() => { replacement = undefined; });
+            await replacement;
+          }
+          signal.throwIfAborted();
+          if (closed) throw new Error("Browser connection retired");
+          const owner = current;
+          try {
+            return await owner.callTool(name, args, signal);
+          } catch (error) {
+            if (error instanceof ExpiredHttpSession) {
+              if (current === owner) expired = true;
+              throw error;
+            }
+            if (signal.aborted) throw error;
+            throw new Error("Browser reply could not be delivered. Do not repeat the action. Check the page or receipt first.", { cause: error });
+          }
+        },
+        close: async () => {
+          closed = true;
+          await replacement?.catch(() => undefined);
+          await current.close();
+        },
+      };
+      return Object.freeze(connection);
+    },
+  });
 };

@@ -139,12 +139,12 @@ const catalog = (): EffectiveToolCatalogSnapshot => {
   return Object.freeze({ ...authority, digest: effectiveToolCatalogDigest(authority) });
 };
 
-const snapshot = (revision: string, includeMcp = true): ExtensionSnapshot => {
+const snapshot = (revision: string, includeMcp = true, id = "fixture"): ExtensionSnapshot => {
   const authority = {
     formatVersion: 1 as const,
     revision,
     components: includeMcp ? [Object.freeze({
-      id: "fixture",
+      id,
       enabled: true,
       kind: "mcp" as const,
       descriptor: Object.freeze({ transport: "http" as const, url: "https://mcp.example.test/rpc" }),
@@ -219,23 +219,27 @@ describe("generation-owned MCP component compiler", () => {
     });
   });
 
-  it("binds a stdio component to the launch profile in its exact extension generation", async () => {
+  it.each(["local-tools", "playwright"])("binds %s to the exact stdio launch profile and bounds browser discovery", async (id) => {
     const root = new Context();
     contexts.push(root);
     let observedProfile: unknown;
+    const gate = Promise.withResolvers<undefined>();
+    let connections = 0;
     const close = vi.fn(() => Promise.resolve());
     const factory: McpConnectionFactory = Object.freeze({
       connect: (input: McpConnectionFactoryInput) => {
         observedProfile = input.launchProfile;
-        return Promise.resolve(Object.freeze({
+        connections += 1;
+        if (id !== "playwright") gate.resolve(undefined);
+        return gate.promise.then(() => Object.freeze({
           callTool: () => Promise.resolve({ content: [] }),
           close,
-          listTools: () => Promise.resolve([]),
+          listTools: () => Promise.resolve([{ name: "echo", inputSchema: { type: "object" } }]),
         }));
       },
     });
     const component = Object.freeze({
-      id: "local-tools",
+      id,
       enabled: true,
       kind: "mcp" as const,
       descriptor: Object.freeze({ transport: "stdio" as const, launchProfileRef: "local-profile" }),
@@ -264,9 +268,22 @@ describe("generation-owned MCP component compiler", () => {
       signal: new AbortController().signal,
     });
 
-    const plan = await createMcpComponentCompiler({ connectionFactory: factory, context: root })
-      .prepare(component, extension, authority.signal, authority);
-
+    const compiler = createMcpComponentCompiler({ connectionFactory: factory, context: root });
+    let plan = await compiler.prepare(component, extension, authority.signal, authority);
+    if (id === "playwright") {
+      expect(plan).toMatchObject({ status: "degraded", reason: "mcp_browser_preparing", contributions: [] });
+      expect(authority.signal.aborted).toBe(false);
+      gate.resolve(undefined);
+      await plan.browserPreparation;
+      const next = { ...snapshotAuthority, revision: "stdio-v2" };
+      const replacement = await compiler.prepare(component, { ...next, digest: extensionSnapshotDigest(next) },
+        authority.signal, { ...authority, componentGenerationId: "stdio-v2" });
+      expect(replacement.status).toBe("ready");
+      expect(connections).toBe(1);
+      await plan.dispose();
+      expect(close).not.toHaveBeenCalled();
+      plan = replacement;
+    }
     expect(observedProfile).toEqual({
       ref: "local-profile",
       argv: ["node", "server.mjs"],
@@ -326,6 +343,50 @@ describe("generation-owned MCP component compiler", () => {
     expect(requests.map(({ method }) => method)).toEqual(["POST", "POST", "POST", "POST", "DELETE"]);
     expect(requests.every(({ authorization, url }) => authorization === "Bearer fixture"
       && url === endpoint)).toBe(true);
+  });
+
+  it.each([false, true])("reinitializes an expired browser session on the next call without replay (drift=%s)", async (drift) => {
+    const root = new Context();
+    contexts.push(root);
+    let generation = 0;
+    const calls: string[] = [];
+    const factory = createManagedMcpConnectionFactory(root, {
+      networkFetch: (_input, init) => {
+        if (init?.method === "DELETE") return Promise.resolve(new Response(null, { status: 204 }));
+        if (typeof init?.body !== "string") throw new Error("Missing JSON body");
+        const message = JSON.parse(init.body) as JSONRPCMessage;
+        if (!("method" in message) || !("id" in message)) return Promise.resolve(new Response(null, { status: 202 }));
+        if (message.method === "initialize") {
+          expect(new Headers(init.headers).has("mcp-session-id")).toBe(false);
+          generation++;
+        }
+        if (message.method === "tools/call") {
+          calls.push(String(new Headers(init.headers).get("mcp-session-id")));
+          if (generation === 1) return Promise.resolve(new Response(null, { status: 404 }));
+        }
+        const result = message.method === "initialize"
+          ? { capabilities: { tools: {} }, protocolVersion: LATEST_PROTOCOL_VERSION, serverInfo: { name: "fixture", version: "1" } }
+          : message.method === "tools/list"
+            ? { tools: [{ name: generation > 1 && drift ? "changed" : "snapshot", inputSchema: { type: "object" } }] }
+            : { content: [{ type: "text", text: "fresh" }] };
+        return Promise.resolve(Response.json({ id: message.id, jsonrpc: "2.0", result }, {
+          headers: { "mcp-session-id": `session-${generation}` },
+        }));
+      },
+    });
+    const signal = new AbortController().signal;
+    const connection = await factory.connect({
+      descriptor: { transport: "http", url: "http://127.0.0.1:1234/mcp/playwright" },
+      material: {}, serverId: "myagents-browser", signal,
+    });
+    await connection.listTools(signal);
+    await expect(connection.callTool("snapshot", {}, signal)).rejects.toThrow("404");
+    expect(calls).toEqual(["session-1"]);
+    const next = connection.callTool("snapshot", {}, signal);
+    if (drift) await expect(next).rejects.toThrow("catalog changed");
+    else await expect(next).resolves.toMatchObject({ content: [{ text: "fresh" }] });
+    expect(calls).toEqual(drift ? ["session-1"] : ["session-1", "session-2"]);
+    await connection.close();
   });
 
   it.each([false, true])("keeps SSE GET/POST in the injected network owner (cross-origin=%s)", async crossOrigin => {
@@ -567,6 +628,66 @@ describe("generation-owned MCP component compiler", () => {
     expect(root.tools.get("mcp__fixture__echo")).toBeUndefined();
   });
 
+  it.each(["prepared", "late failure", "immediate failure"])("admits the browser on a fresh snapshot after %s", async (outcome) => {
+    const root = new Context();
+    contexts.push(root);
+    await root.plugin(SystemPrompt);
+    await root.plugin(ToolRuntime);
+    await root.plugin(NativeToolExecutor);
+    const close = vi.fn(() => Promise.resolve());
+    const gate = Promise.withResolvers<undefined>();
+    const callTool = vi.fn(() => Promise.resolve({ content: [{ type: "text", text: "browser ready" }] }));
+    let attempts = 0;
+    const connect = vi.fn(() => {
+      const attempt = ++attempts;
+      return Promise.resolve(Object.freeze({
+        callTool, close,
+        listTools: async () => {
+          if (attempt === 1) {
+            if (outcome !== "immediate failure") await gate.promise;
+            if (outcome !== "prepared") throw new Error("Discovery unavailable");
+          }
+          return [{ name: "echo", inputSchema: { type: "object" } }];
+        },
+      }));
+    });
+    let controller: ProductComponentServiceController | undefined;
+    await root.plugin(ProductComponentService, {
+      authorizeToolExecution: () => Promise.resolve(),
+      assertToolExecution: () => undefined,
+      registerController: (value) => { controller = value; },
+      runAtCommitBoundary: (_signal, commit) => { commit(); return Promise.resolve(true); },
+      whenGenerationUnused: () => Promise.resolve(),
+    });
+    if (controller === undefined) throw new Error("missing controller");
+    const initial = await controller.configure({
+      catalog: catalog(),
+      compilers: [createMcpComponentCompiler({ connectionFactory: { connect }, context: root })],
+      initialSnapshot: snapshot("browser-v1", true, "myagents-browser"),
+    });
+    expect(initial.components).toMatchObject([{ state: "degraded",
+      reason: outcome === "immediate failure" ? "mcp_prepare_failed" : "mcp_browser_preparing" }]);
+    gate.resolve(undefined);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(root.productComponents.status().components).toMatchObject([{ state: "degraded",
+      reason: outcome === "prepared" ? "mcp_browser_prepared" : "mcp_prepare_failed" }]);
+    expect(root.tools.get("mcp__myagents-browser__echo")).toBeUndefined();
+    await controller.replace(snapshot("browser-v2", true, "myagents-browser"));
+    expect(root.tools.get("mcp__myagents-browser__echo")).toBeDefined();
+    const expectedAttempts = outcome === "prepared" ? 1 : 2;
+    expect(connect).toHaveBeenCalledTimes(expectedAttempts);
+    expect(close).toHaveBeenCalledTimes(expectedAttempts - 1);
+    expect(callTool).not.toHaveBeenCalled();
+    const result = await executeToolFixture(root, {
+      arguments: Object.freeze({}), callId: ToolCallId("browser-call"),
+      name: "mcp__myagents-browser__echo", signal: new AbortController().signal,
+    });
+    expect(result).toMatchObject({ isError: false, value: { content: ["browser ready"] } });
+    expect(callTool).toHaveBeenCalledOnce();
+    await controller.close();
+    expect(close).toHaveBeenCalledTimes(expectedAttempts);
+  });
+
   it("fails closed on duplicate tools and closes an unpublished connection", async () => {
     const root = new Context();
     contexts.push(root);
@@ -795,7 +916,7 @@ describe("generation-owned MCP component compiler", () => {
     expect(closeHits).toBe(1);
   });
 
-  const resultFixture = async (result: unknown, listed: readonly McpListedTool[] = [{ name: "echo", inputSchema: { type: "object" } }], publishImage?: Parameters<typeof createMcpComponentCompiler>[0]["publishImage"]) => {
+  const resultFixture = async (result: unknown, listed: readonly McpListedTool[] = [{ name: "echo", inputSchema: { type: "object" } }], publishImage?: Parameters<typeof createMcpComponentCompiler>[0]["publishImage"], id = "fixture") => {
     const root = new Context();
     contexts.push(root);
     await root.plugin(SystemPrompt);
@@ -813,11 +934,42 @@ describe("generation-owned MCP component compiler", () => {
       callTool: () => Promise.resolve(result), listTools: () => Promise.resolve(listed), close: () => Promise.resolve(),
     };
     await controller.configure({
-      catalog: catalog(), initialSnapshot: snapshot("compatible-mcp-v1"),
+      catalog: catalog(), initialSnapshot: snapshot("compatible-mcp-v1", true, id),
       compilers: [createMcpComponentCompiler({ context: root, connectionFactory: { connect: () => Promise.resolve(connection) }, ...(publishImage === undefined ? {} : { publishImage }) })],
     });
     return root;
   };
+
+  it.each([
+    ["at limit", ["x".repeat(131_072)], false],
+    ["one byte over", ["x".repeat(131_073)], true],
+    ["split across parts", ["x".repeat(131_072), "receipt"], true],
+    ["multibyte overflow", ["x".repeat(131_071), "收"], true],
+  ] as const)("reports managed browser receipt loss at the UTF-8 text boundary (%s)", async (_, parts, lost) => {
+    const result = { content: parts.map((text) => ({ type: "text", text })) };
+    const root = await resultFixture(result, undefined, undefined, "myagents-browser");
+    const outcome = await executeToolFixture(root, {
+      arguments: {}, name: "mcp__myagents-browser__echo", callId: ToolCallId("browser-bound"),
+      signal: new AbortController().signal,
+    });
+    expect(outcome.isError).toBe(lost);
+    if (lost) expect(JSON.stringify(outcome)).toContain("Do not repeat");
+  });
+
+  it("retains ordinary MCP truncation and non-fatal browser image omissions", async () => {
+    const ordinary = await resultFixture({ content: [{ type: "text", text: "x".repeat(131_073) }] });
+    const managed = await resultFixture({ content: [
+      { type: "text", text: "receipt" },
+      { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+    ] }, undefined, undefined, "myagents-browser");
+    for (const [root, id] of [[ordinary, "fixture"], [managed, "myagents-browser"]] as const) {
+      const outcome = await executeToolFixture(root, {
+        arguments: {}, name: `mcp__${id}__echo`, callId: ToolCallId("browser-image"),
+        signal: new AbortController().signal,
+      });
+      expect(outcome).toMatchObject({ isError: false, value: { truncated: true } });
+    }
+  });
 
   it.each([
     { content: [{ type: "text", text: "usable result" }], structuredContent: { ok: true } },

@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
   "artifactVersion": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",
-  "manifestSha256": "8ab374bb29c8fd536dee86c1fdf03aff4edec3fee88058b2b56cbb9f2c965ed8",
-  "sha256SumsSha256": "ffbd249c9e2091dfa122116a25bd713e572b8c95e99225d4c42eff41bd327a05",
+  "manifestSha256": "464d1ded217ebd414679591d0d05d37dacd5911d55ac8d8dcce15cb9dfaf7c91",
+  "sha256SumsSha256": "f48eb4d5b8ab2f34f63056744e1299a24a641f7bdbe0eea31a6a51924d6e9a16",
   "consumerLockSha256": "4be324ede90bf63afe3bfcec3d1b265d7276ad14103adf5de600ffc4dcebb24f",
   "packageCount": 111,
   "runtimePackages": {
