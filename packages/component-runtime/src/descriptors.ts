@@ -34,6 +34,8 @@ export interface PreparedContribution {
 
 export interface PreparedComponentPlan {
   readonly status: "ready" | "degraded" | "needs_auth";
+  /** A degraded browser owns a real handshake, never a callable contribution. */
+  readonly browserPreparation?: Promise<void>;
   readonly reason?: string;
   readonly contributions: readonly PreparedContribution[];
   readonly dispose: () => Promise<void>;

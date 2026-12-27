@@ -110,6 +110,12 @@ successful native `read`, `read_image`, `write` or `edit` carrying `file_path` t
 reconciliation. A transiently unavailable higher-priority candidate preserves the last-known-good
 winner; confirmed change or removal produces one atomic DSH change batch.
 
+The installed repeat-tool-reminder plugin adds an advisory notice after identical tool attempts at
+counts 3, 5 and 8. The context projection checks the exact producer source, notice form, summary
+and message ID against the native Inbox insertion in the current Session. Claim, discard and cold
+validation use that same check. These notices create no Product operation. Unknown messages remain
+unowned.
+
 MyAgents may additionally freeze `.claude/CLAUDE.md` and deterministic `.claude/rules/**/*.md`
 content into one Host context at create/resume/config apply. That companion supplement is separate
 from the primary per-directory winner and has no live watcher in Runtime.

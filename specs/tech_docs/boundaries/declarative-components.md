@@ -98,6 +98,24 @@ The MyAgents Host owns shared Skill/Command/Agent declaration types and discover
 
 ## 6. MCP boundary
 
+The MyAgents browser presets allow 350 ms of synchronous discovery. A slower connection
+or tool listing retains one generation-owned preparation for up to 15 seconds of discovery.
+The component stays degraded with zero callable tools. Its status reason progresses from
+`mcp_browser_preparing` to `mcp_browser_prepared` or `mcp_prepare_failed`.
+A failed preparation immediately leaves the reusable candidate slot, even if its
+degraded generation remains effective. A fresh Host revision can therefore attempt
+discovery with unchanged inputs. The old plan can only release its own connection.
+A prepared connection remains owned until replacement or shutdown. Activation at a safe
+boundary requires a new snapshot, fresh credential checks and identical launch inputs.
+The new generation must commit and report its actual catalog before use. A browser Worker
+replacement preserves the outer HTTP connection.
+A 404 with an existing managed browser MCP session ID rejects the original request. The next
+independently authorized call first opens a fresh MCP session and verifies the frozen catalog.
+Concurrent callers share the handshake. Catalog drift requires extension replacement. No failed
+action is resent. A connection or HTTP response alone does not establish that a website accepted
+a submission.
+For managed browser HTTP calls, an incomplete text receipt, transport failure or timeout warns the model to check the page before taking any further action. A success that exceeds the aggregate UTF-8 text budget is reported as incomplete delivery. The Host can then keep the original action pending. Explicit MCP errors retain their own message. A missing image preview alone leaves the available text and omission notice usable. Ordinary MCP servers keep their existing truncation behavior.
+
 The managed MCP implementation uses the public MCP SDK. HTTP transports receive the
 composition-owned network fetch. A trusted Host HTTP/SSE descriptor authorizes its configured
 origin, including local/private destinations and custom ports; model-Web public-address restrictions

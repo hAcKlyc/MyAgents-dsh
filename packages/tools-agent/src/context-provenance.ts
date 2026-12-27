@@ -34,9 +34,20 @@ export const ownsRootContextMessage = (
   ctx: Context,
 ): boolean => {
   const kind: string | undefined = source?.kind;
-  const events = kind === "tool-jobs" || kind === "agent-message" || kind === "subagent-settled" || kind === "agent-instructions"
+  const events = kind === "tool-jobs" || kind === "agent-message" || kind === "subagent-settled" || kind === "agent-instructions" || kind === "repeat-tool-reminder"
     ? ctx.get("productContextProvenance")?.stateOf(session).events ?? [] : [];
   if (ownsOfficialJobNotice(events, source, messageId)) return true;
+  // The official post-execute plugin queues a notice in the native Inbox.
+  // Claims, discard and cold folds must prove the exact same admission.
+  if (kind === "repeat-tool-reminder") {
+    if (!source || !("form" in source) || source.form !== "notice"
+        || !("summary" in source) || typeof source.summary !== "string"
+        || !/^.+ × (?:3|5|8)$/u.test(source.summary)) return false;
+    const expected = { kind, form: "notice", summary: source.summary };
+    return isDeepStrictEqual(source, expected) && events.some((event) =>
+      event.type === "agent/inbox/spliced" && event.data.inserted.some((message) =>
+        message.id === messageId && isDeepStrictEqual(message.source, expected)));
+  }
   // Native instruction reconciliation can discard a queued delta and inject its
   // replacement directly. Its exact persisted Inbox source owns that lifecycle,
   // not the Product operation ledger (including historical crash recovery).

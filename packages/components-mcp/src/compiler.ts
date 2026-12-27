@@ -233,6 +233,7 @@ const normalizeResult = async (
   publishImageReceiver: object,
   execution: ToolRunContext,
   toolName: string,
+  managedBrowser: boolean,
   assertCurrent: () => void,
 ): Promise<NormalizedMcpResult> => {
   const normalized = exactObject(value, "MCP tool result");
@@ -250,13 +251,14 @@ const normalizeResult = async (
   const rendered: ContentBlock[] = [];
   let remaining: number = MCP_COMPONENT_LIMITS.resultTextBytes;
   let truncated = false;
+  let textOverflow = false;
   let processed = 0;
   const appendText = (text: string): void => {
     const projected = boundedText(redact(text, redactions), remaining);
     content.push(projected.text);
     rendered.push(Object.freeze({ type: "text" as const, text: projected.text }));
     remaining -= Buffer.byteLength(projected.text, "utf8");
-    truncated ||= projected.truncated;
+    textOverflow ||= projected.truncated;
   };
   for (const entry of contentValue) {
     if (remaining === 0) break;
@@ -357,11 +359,17 @@ const normalizeResult = async (
     appendText(placeholder);
     rendered.push(block);
   }
-  truncated ||= processed < contentValue.length;
+  textOverflow ||= processed < contentValue.length;
   if (normalized.structuredContent !== undefined) {
     appendText(JSON.stringify(normalizeCanonicalJson(normalized.structuredContent, "MCP structured content"),
       (_key, item: unknown) => typeof item === "string" ? redact(item, redactions) : item));
   }
+  // A clipped success would acknowledge a receipt the model did not receive.
+  // Missing image previews already include an explicit fallback in content.
+  if (managedBrowser && textOverflow && normalized.isError !== true) {
+    throw new Error("Browser reply exceeded the text limit. The action may have completed. Do not repeat it. Check the page or receipt first.");
+  }
+  truncated ||= textOverflow;
   if (content.length === 0) {
     content.push(normalized.isError === true
       ? "MCP tool failed without text content."
@@ -414,7 +422,7 @@ const credentialAuthority = (
   signal,
 });
 
-const prepareDeadline = (source: AbortSignal): Readonly<{
+const prepareDeadline = (source: AbortSignal, timeoutMs: number): Readonly<{
   readonly close: () => void;
   readonly signal: AbortSignal;
 }> => {
@@ -424,7 +432,7 @@ const prepareDeadline = (source: AbortSignal): Readonly<{
   else source.addEventListener("abort", abort, { once: true });
   const timer = setTimeout(() => {
     controller.abort(new Error("MCP connection preparation exceeded its bounded deadline"));
-  }, MCP_COMPONENT_LIMITS.connectTimeoutMs);
+  }, timeoutMs);
   timer.unref();
   return Object.freeze({
     close: () => {
@@ -517,6 +525,43 @@ export const createMcpComponentCompiler = (config: McpComponentCompilerConfig): 
   const connect = factory.connect;
   const connectMcp = (input: McpConnectionFactoryInput): Promise<McpConnection> =>
     Reflect.apply(connect, factory, [input]);
+  // Exactly one unclaimed connection per compiler. It has no tool authority.
+  // Recheck the descriptor, argv, cwd and fresh credential material before
+  // transferring the connection into a new generation at an idle boundary.
+  type BrowserInput = Omit<McpConnectionFactoryInput, "signal">;
+  const startBrowser = (input: BrowserInput, signal: AbortSignal) => {
+    const controller = new AbortController();
+    const guard = prepareDeadline(AbortSignal.any([signal, controller.signal]), 15_000);
+    let transferred = false;
+    let owners = 0;
+    const ready = (async () => {
+      const connection = normalizeConnection(await connectMcp(Object.freeze({ ...input, signal: guard.signal })));
+      try {
+        const tools = validateListedTools(await connection.listTools(guard.signal));
+        if (tools.length === 0) throw new Error("Browser did not return a tool catalog");
+        guard.signal.throwIfAborted();
+        return { connection, tools };
+      } catch (error) {
+        await connection.close();
+        throw error;
+      }
+    })().finally(guard.close);
+    return {
+      input,
+      ready,
+      transfer: () => { transferred = true; },
+      retain: () => { owners += 1; },
+      release: async () => {
+        owners -= 1;
+        if (owners > 0 || transferred) return;
+        controller.abort(new Error("Browser preparation retired"));
+        const result = await ready.catch(() => undefined);
+        await result?.connection.close();
+      },
+      unused: () => owners === 0,
+    };
+  };
+  let browserCandidate: ReturnType<typeof startBrowser> | undefined;
   return Object.freeze({
     kind: "mcp" as const,
     prepare: async (
@@ -529,7 +574,11 @@ export const createMcpComponentCompiler = (config: McpComponentCompilerConfig): 
         throw new TypeError("MCP compiler received a mismatched component authority");
       }
       const component = componentValue;
-      const deadline = prepareDeadline(signal);
+      // Product browser presets are optional. A slow CLI or directory must
+      // degrade just this component before it delays the whole snapshot.
+      const managedBrowser = component.id === "myagents-browser" && component.descriptor.transport === "http";
+      const browser = managedBrowser || (component.id === "playwright" && component.descriptor.transport === "stdio");
+      const deadline = prepareDeadline(signal, browser ? 350 : MCP_COMPONENT_LIMITS.connectTimeoutMs);
       let stage = "authority";
       try {
         deadline.signal.throwIfAborted();
@@ -565,13 +614,63 @@ export const createMcpComponentCompiler = (config: McpComponentCompilerConfig): 
         }
         const launchProfile = launchProfiles[0];
         stage = "connection";
-        const connection = normalizeConnection(await Promise.resolve<McpConnection>(connectMcp(Object.freeze({
+        const input = Object.freeze({
           descriptor: component.descriptor,
           ...(launchProfile === undefined ? {} : { launchProfile }),
           material,
           serverId: component.id,
-          signal: deadline.signal,
-        }))));
+        });
+        let connection: McpConnection;
+        let preparedTools: readonly McpListedTool[] | undefined;
+        if (browser) {
+          deadline.signal.throwIfAborted();
+          const candidate = browserCandidate && isDeepStrictEqual(browserCandidate.input, input)
+            ? browserCandidate : startBrowser(input, signal);
+          browserCandidate = candidate;
+          candidate.retain();
+          const release = async (): Promise<void> => {
+            const closing = candidate.release();
+            if (browserCandidate === candidate && candidate.unused()) browserCandidate = undefined;
+            await closing;
+          };
+          let elapsed: (() => void) | undefined;
+          try {
+            const prepared = await Promise.race([
+              candidate.ready,
+              new Promise<undefined>((resolve) => {
+                elapsed = () => resolve(undefined);
+                deadline.signal.addEventListener("abort", elapsed, { once: true });
+              }),
+            ]);
+            authority.assertCurrent();
+            signal.throwIfAborted();
+            if (!prepared) {
+              return Object.freeze({
+                status: "degraded" as const,
+                reason: "mcp_browser_preparing",
+                browserPreparation: candidate.ready.then(() => undefined, (error: unknown) => {
+                  // This degraded plan stays effective until its replacement
+                  // commits. Never offer its rejected connection to that plan.
+                  if (browserCandidate === candidate) browserCandidate = undefined;
+                  throw error;
+                }),
+                contributions: Object.freeze([]),
+                dispose: release,
+              });
+            }
+            candidate.transfer();
+            if (browserCandidate === candidate) browserCandidate = undefined;
+            connection = prepared.connection;
+            preparedTools = prepared.tools;
+          } catch (error) {
+            await release();
+            throw error;
+          } finally {
+            if (elapsed) deadline.signal.removeEventListener("abort", elapsed);
+          }
+        } else {
+          connection = normalizeConnection(await connectMcp(Object.freeze({ ...input, signal: deadline.signal })));
+        }
       const calls = new Set<Promise<unknown>>();
       const lifetime = new AbortController();
       let closed = false;
@@ -579,7 +678,7 @@ export const createMcpComponentCompiler = (config: McpComponentCompilerConfig): 
         signal.throwIfAborted();
         authority.assertCurrent();
         stage = "tool-list";
-        const rawTools = await Promise.resolve(connection.listTools(deadline.signal));
+        const rawTools = preparedTools ?? await Promise.resolve(connection.listTools(deadline.signal));
         stage = "tool-validation";
         const listed = validateListedTools(rawTools);
         authority.assertCurrent();
@@ -612,6 +711,7 @@ export const createMcpComponentCompiler = (config: McpComponentCompilerConfig): 
                   normalizedConfig,
                   boundedExecution,
                   name,
+                  managedBrowser,
                   assertCurrent,
                 );
                 if (normalized.isError) {
@@ -620,7 +720,9 @@ export const createMcpComponentCompiler = (config: McpComponentCompilerConfig): 
                 return normalized;
               } catch (error) {
                 if (bounded.timedOut()) {
-                  const timeout = new Error(`MCP tool call timed out after ${String(MCP_COMPONENT_LIMITS.callTimeoutMs)}ms`, { cause: error });
+                  const timeout = new Error(managedBrowser
+                    ? "Browser call timed out. Do not repeat the action. Check the page or receipt first."
+                    : `MCP tool call timed out after ${String(MCP_COMPONENT_LIMITS.callTimeoutMs)}ms`, { cause: error });
                   Object.defineProperty(timeout, "code", { value: "TOOL_TIMEOUT", enumerable: true });
                   throw timeout;
                 }
