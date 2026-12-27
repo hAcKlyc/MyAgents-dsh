@@ -458,7 +458,7 @@
   },
   "profileId": "myagents-dsh-official-v1",
   "protocol": {
-    "schemaSha256": "6899d91abb7200f3d9bb9a372453611039045e3ccd767f594cb3c035edb7d13a",
+    "schemaSha256": "60b81f847c2c9eb5cccaa27f1100f50c93d81ef4d834f48dddc3b65e40a27814",
     "version": "6.3.0"
   },
   "runtimeActivation": "forbidden-until-patched-dsh-and-batch-1-gate",
