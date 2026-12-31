@@ -60,7 +60,7 @@
     }
   },
   "dsh": {
-    "artifactManifestSha256": "464d1ded217ebd414679591d0d05d37dacd5911d55ac8d8dcce15cb9dfaf7c91",
+    "artifactManifestSha256": "5a6e41c1140c0655b235fbf9841bec4adc2aab60a2416735af20fd39499ac2cb",
     "artifactVersion": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd",
     "runtimePackages": {
       "@deepseek-ai/cordis": "4.1.0",
@@ -197,7 +197,7 @@
       "host/attachment/acquire",
       "host/attachment/release"
     ],
-    "schemaSha256": "60b81f847c2c9eb5cccaa27f1100f50c93d81ef4d834f48dddc3b65e40a27814",
+    "schemaSha256": "0169b43cbb7930240f825b70d625cc2d14e8795ea2dd98681b33146d46769416",
     "version": "6.3.0"
   },
   "runtimeActivation": "workstream-evidence-only",

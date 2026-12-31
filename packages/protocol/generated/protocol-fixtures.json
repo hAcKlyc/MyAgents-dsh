@@ -291,13 +291,13 @@
         },
         "runtimeEngine": {
           "distribution": "myagents-dsh",
-          "distributionVersion": "0.1.28",
+          "distributionVersion": "0.1.29",
           "name": "deepseek-harness",
           "version": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd"
         },
         "runtimeGeneration": "generation-1",
-        "runtimeVersion": "0.1.28",
-        "schemaSha256": "60b81f847c2c9eb5cccaa27f1100f50c93d81ef4d834f48dddc3b65e40a27814",
+        "runtimeVersion": "0.1.29",
+        "schemaSha256": "0169b43cbb7930240f825b70d625cc2d14e8795ea2dd98681b33146d46769416",
         "sessionFormat": "dsh-session-events-v2"
       }
     },
@@ -1235,7 +1235,7 @@
     }
   ],
   "protocolVersion": "6.3.0",
-  "schemaSha256": "60b81f847c2c9eb5cccaa27f1100f50c93d81ef4d834f48dddc3b65e40a27814",
+  "schemaSha256": "0169b43cbb7930240f825b70d625cc2d14e8795ea2dd98681b33146d46769416",
   "valid": [
     {
       "frame": {
@@ -1438,13 +1438,13 @@
           },
           "runtimeEngine": {
             "distribution": "myagents-dsh",
-            "distributionVersion": "0.1.28",
+            "distributionVersion": "0.1.29",
             "name": "deepseek-harness",
             "version": "0.2.2-rc.5.myagents.9c2670d3bce5.87972f9c8ecd"
           },
           "runtimeGeneration": "generation-1",
-          "runtimeVersion": "0.1.28",
-          "schemaSha256": "60b81f847c2c9eb5cccaa27f1100f50c93d81ef4d834f48dddc3b65e40a27814",
+          "runtimeVersion": "0.1.29",
+          "schemaSha256": "0169b43cbb7930240f825b70d625cc2d14e8795ea2dd98681b33146d46769416",
           "sessionFormat": "dsh-session-events-v2"
         }
       },
