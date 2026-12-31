@@ -421,6 +421,10 @@ export class ProductJsonlSessionPersistence extends SessionPersistence {
     return stateOf(this).store.prepareRewind(input, signal);
   }
 
+  cancelUnsealedRewind(token: string, clientMutationId: string): Promise<ProductRewindRecord> {
+    return stateOf(this).store.cancelUnsealedRewind(token, clientMutationId);
+  }
+
   validateCommitRewind(
     token: string,
     clientMutationId: string,

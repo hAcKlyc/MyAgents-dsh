@@ -2118,6 +2118,10 @@ export class ProductSessionService extends Service {
     const owner = productSessionServiceOwner(this);
     if (owner !== this) return owner.rewindPrepare(value, signal);
     const params = validateMethodParams("session/rewind/prepare", value);
+    const admission = this.admissionValue;
+    if (admission === undefined) {
+      throw new ProtocolError("primary_session_not_ready", "primary Session is not initialized");
+    }
     const snapshot = this.snapshot();
     const runtimeSessionId = assertMutationPrepareAdmission(snapshot, "rewind");
     return this.#requireRewindStore().prepareRewind(Object.freeze({
@@ -2126,7 +2130,14 @@ export class ProductSessionService extends Service {
       sourceTranscriptPostcondition: params.sourceTranscriptPostcondition,
       targetStableBoundaryId: params.targetStableBoundaryId,
       targetTranscriptPostcondition: params.targetTranscriptPostcondition,
-    }), signal).then((record) => this.#projectRewind(record));
+    }), signal).then(async (record) => {
+      if (snapshot.state === "recovery_required" && record.phase === "rolled_back") {
+        // The cold bind has no live Agent. Resume the unchanged generation
+        // under the original admission now that the journal has settled.
+        await admission.replaceGeneration(`rollback:${record.token}`, () => Promise.resolve(record));
+      }
+      return this.#projectRewind(record);
+    });
   }
 
   deletePrepare(

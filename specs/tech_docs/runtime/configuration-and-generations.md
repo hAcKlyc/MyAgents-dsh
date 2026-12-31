@@ -33,6 +33,11 @@ The execution environment is initialized once. Workspace roots and identity, exe
 
 ## 4. Admission and replacement flow
 
+If a cold resume reports an unsettled rewind and replaying prepare returns `rolled_back`,
+the original admission resumes the unchanged generation. The Host repeats the same
+`session/resume` request to read its ready binding. A new operation ID would conflict
+with the existing admission. A live Session keeps its Agent on a prepare conflict.
+
 ```text
 compose trusted plugins, tools and the initial component generation
   -> start native RPC

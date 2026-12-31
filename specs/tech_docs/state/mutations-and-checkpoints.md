@@ -86,7 +86,12 @@ never eligible for this recovery. Rollback selects the retained source log. No S
 are copied into SQLite.
 
 File plans use only settled checkpoints after the boundary and require strict hash continuity for
-each path. Manual/untracked gaps or external drift produce conflict. Each file checkpoint is capped
+each path. A gap between governed edits settles the journal as `rolled_back` in the prepare
+transaction, before creating file or child plans. If a managed file or directory
+has changed when prepare seals the file plan, the Runtime returns the journal as `rolled_back`.
+Sealing has published no files, so only the journal needs settlement. A repeated prepare with the
+same request returns that outcome even if the file later changes again. Errors with uncertain
+outcomes still require reconciliation. Each file checkpoint is capped
 at 8 MiB. Coverage still excludes shell, child and external changes.
 
 Checkpoint records retain their immutable creation generation. The existing committed rewind
