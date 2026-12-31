@@ -143,7 +143,7 @@ Product coordination is implemented inside Cordis as DSH-native services:
 - `ProductComponentService`: desired/effective component staging and atomic promotion.
 - `HostPortService` definitions and RPC-backed providers.
 - `ProductSessionService`: generation-wide canonical workspace binding, one-primary-Session admission and exact DSH `AgentHandle` ownership, native RPC session projection, read cursors, and mutation coordination. The official composition installs its exact-object permit through the pinned public `SessionStore` and `AgentRegistry` pre-publication guards; DSH remains the Session/Agent registry and lifecycle authority. Native child reports use DSH catalog/Inbox provenance and gain Product operation correlation at the awaited pre-step boundary.
-  The same [resume boundary](./tech_docs/runtime/configuration-and-generations.md#4-admission-and-replacement-flow) applies the admitted model selection before Agent publication.
+  The same [resume boundary](./tech_docs/runtime/configuration-and-generations.md#4-admission-and-replacement-flow) applies the admitted model selection before Agent publication and restores the existing admission after a cold rewind conflict.
 - Composition preflight and native RPC admission: exact graph, artifact, environment and protocol checks. These are checks in existing owners, not a separate invariant service.
 
 These services coordinate DSH; they do not drive a second model loop.
@@ -485,6 +485,8 @@ Rewind, fork, and delete use prepare/commit/rollback-or-abort/status protocols. 
 - crash-recoverable journals.
 
 Ordinary events are append-only within an immutable storage generation. Rewind creates a new generation from an exact stable DSH event prefix, restores only governed file state, and atomically changes the active locator; it does not rewrite the old generation or synthesize a placeholder surface message. Checkpoint records remain in their creation generation; the existing committed rewind chain and intersected boundary cuts select retained records for subsequent file/directory recovery and fork. Fork publishes an independent Session generation. Delete prepare preserves the locator; delete commit removes that exact locator through a recoverable tombstone before bounded purge.
+
+If file verification detects a conflict during [rewind preparation](./tech_docs/state/mutations-and-checkpoints.md#5-rewind), the Runtime settles the journal as `rolled_back` before returning. The active generation and workspace remain unchanged.
 
 Shell, child-agent, MCP, Host-tool, and external file changes remain outside rollback coverage unless a later version explicitly adds a governed owner and acceptance suite.
 

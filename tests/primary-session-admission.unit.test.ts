@@ -1100,11 +1100,18 @@ describe("one-primary-session admission", () => {
       list: () => [],
       setPublicationGuard: () => () => undefined,
     } as never);
+    const restored = fakeHandle("runtime-resume");
+    const resume = vi.fn<PrimarySessionBackend["resume"]>()
+      .mockResolvedValueOnce({ state: "recovery_required", recovery: rewindOnlyRecovery })
+      .mockResolvedValueOnce(readyResult(restored.handle, "runtime-resume"));
     const rewindOnlyService = new ProductSessionService(rewindOnlyContext, {
       backend: backendWith(
         () => Promise.reject(new Error("create must not run")),
-        () => Promise.resolve({ state: "recovery_required", recovery: rewindOnlyRecovery }),
+        resume,
       ),
+      rewindStore: () => ({
+        prepareRewind: () => Promise.resolve({ token: "rw_conflict", phase: "rolled_back" }),
+      } as never),
       deleteStore: () => ({ prepareDelete } as never),
     });
     rewindOnlyService.bindWorkspace(workspace);
@@ -1112,6 +1119,18 @@ describe("one-primary-session admission", () => {
     expect(() => rewindOnlyService.deletePrepare({ clientMutationId: "new-delete-client" }))
       .toThrow(expect.objectContaining({ code: "session_idempotency_conflict" }));
     expect(prepareDelete).toHaveBeenCalledOnce();
+
+    await expect(rewindOnlyService.rewindPrepare({
+      clientMutationId: "rewind-conflict",
+      targetStableBoundaryId: "boundary-1",
+      sourceTranscriptPostcondition: "a".repeat(64),
+      targetTranscriptPostcondition: "b".repeat(64),
+    })).resolves.toEqual({ token: "rw_conflict", state: "rolled_back" });
+    await expect(rewindOnlyService.bindResume(resumeParams())).resolves.toMatchObject({ state: "ready" });
+    expect(rewindOnlyService.requireAgent()).toBe(restored.handle.agent);
+    expect(resume).toHaveBeenCalledTimes(2);
+    expect(() => rewindOnlyService.bindResume(resumeParams({ clientOperationId: "foreign" })))
+      .toThrow(expect.objectContaining({ code: "primary_session_conflict" }));
 
     await rewindOnlyService.retire();
     await rewindOnlyContext.fiber.dispose();

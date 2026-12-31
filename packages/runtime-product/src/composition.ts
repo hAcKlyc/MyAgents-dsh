@@ -2482,7 +2482,13 @@ export const composeDshRootServices = async (
         const rewindStore = Object.freeze({
           prepareRewind: async (input, signal) => {
             const record = await persistence.prepareRewind(input, signal);
-            await root.productCheckpoint.prepareRewindFiles(record.token, signal);
+            if (record.phase !== "prepared") return record;
+            try {
+              await root.productCheckpoint.prepareRewindFiles(record.token, signal);
+            } catch (error) {
+              if (!(error instanceof ProductToolError && error.code === "mutation_conflict")) throw error;
+              return persistence.cancelUnsealedRewind(record.token, input.clientMutationId);
+            }
             return await persistence.getRewind(record.token, signal) ?? record;
           },
           validateCommitRewind: (token, clientMutationId, signal) =>

@@ -194,6 +194,52 @@ const checkpointHarness = async (options: Readonly<{ nativeFs?: boolean; reopenR
 };
 
 describe("ProductCheckpointService", () => {
+  it("settles a rewind across an external edit between two managed writes", async () => {
+    const state = await checkpointHarness();
+    const persistence = state.context.sessionPersistence as ProductJsonlSessionPersistence;
+    state.session.append("turn/end", { turn: 1, reason: { kind: "completed" } });
+    for (const [turn, from, to] of [[2, "before", "41"], [3, "42", "43"]] as const) {
+      state.session.append("turn/start", { turn });
+      const before = Buffer.from(from);
+      const after = Buffer.from(to);
+      state.setBytes(before);
+      const handle = await state.context.productCheckpoint.prepare({
+        ...state.product, callId: `gap-call-${turn}`, dshTurn: turn,
+        clientOperationId: `gap-operation-${turn}`, productTurnId: `gap-turn-${turn}`,
+      }, {
+        path: "/fixture/workspace/file.txt", tool: "Write",
+        beforeBytes: before, beforeSha256: digest(before), afterBytes: after, afterSha256: digest(after),
+      });
+      state.setBytes(after);
+      await handle.commit();
+      await state.context.productCheckpoint.reconcile(state.agent);
+      state.session.append("turn/end", { turn, reason: { kind: "completed" } });
+    }
+    await state.context.sessions.flush(state.session);
+    const runtimeSessionId = String(state.session.id);
+    const history = await persistence.readSession({ maxResultBytes: 65_536, runtimeGeneration: "gap", runtimeSessionId });
+    const reader = await persistence.open(state.session.id, "read");
+    const events = (await reader.read()).events;
+    await reader.close();
+    const prepare = async (turn: number) => {
+      const boundary = history.mutationBoundaries?.find((item) => item.turn === turn);
+      if (!boundary) throw new Error("missing rewind boundary");
+      return persistence.prepareRewind({
+        clientMutationId: `gap-rewind-${turn}`, runtimeSessionId,
+        targetStableBoundaryId: boundary.stableBoundaryId,
+        sourceTranscriptPostcondition: productTranscriptPostcondition(events),
+        targetTranscriptPostcondition: productTranscriptPostcondition(events.slice(0, boundary.sequence)),
+      });
+    };
+    const blocked = await prepare(1);
+    expect(blocked.phase).toBe("rolled_back");
+    expect(await prepare(1)).toEqual(blocked);
+    expect(await state.store.listRewindFiles(blocked.token)).toHaveLength(0);
+    expect(Buffer.from(state.getBytes() ?? []).toString()).toBe("43");
+    expect((await prepare(2)).phase).toBe("prepared");
+    await state.context.fiber.dispose();
+  });
+
   // Two cold SQLite generations, durable rewinds and a fork exceed the default
   // unit-test budget on Windows runners; retain all native recovery assertions.
   it("retains file and directory recovery across cold repeated rewind and subsequent fork", async () => {
@@ -488,14 +534,25 @@ describe("ProductCheckpointService", () => {
     await state.context.sessions.flush(state.session);
     const sourceEvents = [...state.session.snapshotEvents()];
     const target = sourceEvents.slice(0, 2);
-    const record = await persistence.prepareRewind({
-      clientMutationId: "checkpoint-rewind-1",
+    const rewindInput = {
       runtimeSessionId: String(state.session.id),
       sourceTranscriptPostcondition: productTranscriptPostcondition(sourceEvents),
       targetStableBoundaryId,
       targetTranscriptPostcondition: productTranscriptPostcondition(target),
-    });
+    };
+    const conflict = await persistence.prepareRewind({ ...rewindInput, clientMutationId: "checkpoint-conflict" });
+    state.setBytes(Buffer.from("external edit"));
+    await expect(state.context.productCheckpoint.prepareRewindFiles(conflict.token))
+      .rejects.toMatchObject({ code: "mutation_conflict" });
+    await expect(persistence.cancelUnsealedRewind(conflict.token, "checkpoint-conflict"))
+      .resolves.toMatchObject({ phase: "rolled_back" });
+    expect(Buffer.from(state.getBytes() ?? [])).toEqual(Buffer.from("external edit"));
+    state.setBytes(after);
+    const record = await persistence.prepareRewind({ ...rewindInput, clientMutationId: "checkpoint-rewind-1" });
     await state.context.productCheckpoint.prepareRewindFiles(record.token);
+    // A late conflict from a parallel prepare cannot cancel the sealed plan.
+    await expect(persistence.cancelUnsealedRewind(record.token, "checkpoint-rewind-1"))
+      .resolves.toMatchObject({ phase: "prepared" });
     expect(await state.store.listRewindFiles(record.token)).toMatchObject([{
       expectedCurrentSha256: digest(after),
       path: "/fixture/workspace/file.txt",

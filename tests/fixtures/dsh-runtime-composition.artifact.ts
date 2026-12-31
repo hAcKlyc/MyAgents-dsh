@@ -3893,6 +3893,15 @@ const rewindPrepareParams = {
   targetStableBoundaryId: rewindTargetStableBoundaryId,
   targetTranscriptPostcondition: productTranscriptPostcondition(rewindTargetEvents),
 } satisfies MethodParams<"session/rewind/prepare">;
+const conflictParams = { ...rewindPrepareParams, clientMutationId: "artifact-rewind-file-conflict" };
+await writeFile(fixtureFile, "newer external edit\n", "utf8");
+const conflictResult = await hostClient.sessionRewindPrepare(conflictParams);
+assert.equal(conflictResult.state, "rolled_back");
+assert.deepEqual(await hostClient.sessionRewindStatus({ token: conflictResult.token }), conflictResult);
+assert.equal(await readFile(fixtureFile, "utf8"), "newer external edit\n");
+assert.deepEqual(primaryAgent.session.deriveMessages(), rewindSourceDerivedMessages);
+await writeFile(fixtureFile, editedFileContent, "utf8");
+assert.deepEqual(await hostClient.sessionRewindPrepare(conflictParams), conflictResult);
 const rewindPrepared = await hostClient.sessionRewindPrepare(rewindPrepareParams).catch((error: unknown) => {
   throw new Error("repository-external rewind prepare failed", { cause: error });
 });

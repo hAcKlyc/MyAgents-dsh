@@ -1681,8 +1681,11 @@ export class ProductMutationStore implements ProductCheckpointStore,
           now,
           now,
         );
-        this.#insertRewindFilePlans(active, boundary, token);
-        this.#insertRewindChildPlans(token, excludedChildren);
+        if (this.#tryInsertRewindFilePlans(active, boundary, token)) {
+          this.#insertRewindChildPlans(token, excludedChildren);
+        } else {
+          database.prepare("UPDATE mutation_journals SET phase = 'rolled_back' WHERE token = ?").run(token);
+        }
         database.exec("COMMIT");
       } catch (error) {
         this.#rollback(error, "rewind prepare");
@@ -1690,6 +1693,20 @@ export class ProductMutationStore implements ProductCheckpointStore,
       const prepared = this.#readRewind(token);
       if (prepared === undefined) throw new Error("rewind prepare did not publish its journal");
       return prepared;
+    });
+  }
+
+  cancelUnsealedRewind(token: string, clientMutationId: string): Promise<ProductRewindRecord> {
+    const known = this.#requireRewindIdentity(token, clientMutationId);
+    return this.#locks.run(known.runtimeSessionId as SessionId, undefined, () => {
+      // Only an unsealed plan is guaranteed to have published no files. A replay
+      // may have finished sealing since the conflicting capture started.
+      this.#requireDatabase().prepare(`
+        UPDATE mutation_journals SET phase = 'rolled_back', attempt = attempt + 1, updated_at = ?
+         WHERE token = ? AND client_mutation_id = ? AND phase = 'prepared'
+           AND EXISTS (SELECT 1 FROM rewind_file_plans WHERE token = ? AND sealed = 0)
+      `).run(Date.now(), token, clientMutationId, token);
+      return this.#requireRewindIdentity(token, clientMutationId);
     });
   }
 
@@ -2680,11 +2697,11 @@ export class ProductMutationStore implements ProductCheckpointStore,
     return rows.map((row) => this.#decodeCheckpoint(row));
   }
 
-  #insertRewindFilePlans(
+  #tryInsertRewindFilePlans(
     active: ActiveSessionRow,
     boundary: StableBoundaryRow,
     token: string,
-  ): void {
+  ): boolean {
     const turn = boundary.policyVersion === "genesis-boundary-v1" ? 0 : boundary.turn;
     const records = this.#retainedSettledCheckpoints(active.sessionId, active.activeGenerationId)
       .filter((record) => record.dshTurn > turn);
@@ -2694,6 +2711,10 @@ export class ProductMutationStore implements ProductCheckpointStore,
         throw new Error("settled rewind checkpoint lacks actual file identity");
       }
       const existing = byPath.get(record.path) ?? [];
+      // Validate the entire chain before inserting any plans. A gap means
+      // another writer changed this file between two governed edits.
+      const previous = existing.at(-1);
+      if (previous && record.priorSha256 !== previous.actualSha256) return false;
       existing.push(record);
       byPath.set(record.path, existing);
     }
@@ -2704,11 +2725,6 @@ export class ProductMutationStore implements ProductCheckpointStore,
       ) VALUES (?, ?, ?, ?, ?, NULL, NULL, 0, 'prepared', NULL)
     `);
     for (const [path, records] of [...byPath].sort(([left], [right]) => compareCodePoints(left, right))) {
-      for (let index = 1; index < records.length; index += 1) {
-        if (records[index]?.priorSha256 !== records[index - 1]?.actualSha256) {
-          throw new Error("rewind managed checkpoint lineage contains an uncovered mutation gap");
-        }
-      }
       const first = records[0];
       const last = records.at(-1);
       if (first === undefined || last?.actualSha256 === undefined) {
@@ -2728,6 +2744,7 @@ export class ProductMutationStore implements ProductCheckpointStore,
         first.priorSha256,
       );
     }
+    return true;
   }
 
   #readRewindFile(token: string, path: string): ProductCheckpointRewindFile | undefined {
